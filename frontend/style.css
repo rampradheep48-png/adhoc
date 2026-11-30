@@ -1885,46 +1885,6 @@ body.modal-open {
    ENTERPRISE PROCUREMENT MANAGEMENT — LIGHT THEME & WORKFLOW COMPONENTS
    ============================================================================= */
 
-.login-roles-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.role-quick-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: #f8fafc;
-  color: var(--text-main);
-  cursor: pointer;
-  text-align: left;
-  font-size: 12px;
-  transition: all 0.15s ease;
-}
-
-.role-quick-btn:hover {
-  background: #eff6ff;
-  border-color: #93c5fd;
-  transform: translateY(-1px);
-}
-
-.role-quick-btn strong {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.role-quick-btn span {
-  font-size: 11px;
-  color: #64748b;
-}
-
 /* Notification Bell & Drawer */
 .notif-wrapper {
   position: relative;

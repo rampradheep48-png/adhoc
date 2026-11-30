@@ -47,7 +47,6 @@ const sidebarAccountingBadge = document.getElementById("sidebarAccountingBadge")
 const sidebarProcBadge = document.getElementById("sidebarProcBadge");
 const pageTitleText = document.getElementById("pageTitleText");
 const refreshBtn = document.getElementById("refreshBtn");
-const fillAdminBtn = document.getElementById("fillAdminBtn");
 let currentUser = null;
 
 // Views
@@ -396,14 +395,6 @@ function showAppShell(user) {
       window.loadProcurementNotifications();
     }
   }
-}
-
-if (fillAdminBtn) {
-  fillAdminBtn.addEventListener("click", () => {
-    loginUser.value = "adhoc_owner";
-    loginPass.value = "";
-    loginPass.focus();
-  });
 }
 
 if (loginForm) {
