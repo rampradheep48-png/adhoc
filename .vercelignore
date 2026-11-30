@@ -12,7 +12,6 @@ staticfiles/
 backend/staticfiles/
 scratch/
 scratch_*.py
-adhoc/
 test_*.py
 stress_test_*.py
 verify_*.py
