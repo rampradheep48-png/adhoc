@@ -1,0 +1,228 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ query }} — Adhoc Search</title>
+  <link rel="stylesheet" href="{% static 'adhoc/search.css' %}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2225%22 fill=%22%232563eb%22/><text y=%2268%22 x=%2222%22 font-size=%2265%22 font-weight=%22bold%22 fill=%22white%22>A</text></svg>">
+</head>
+<body>
+  <!-- Sticky Top Navbar with Search Input -->
+  <header class="adhoc-nav sticky">
+    <a href="{% url 'adhoc:home' %}" class="nav-brand" title="Adhoc Search Home">
+      <div class="nav-brand-icon">A</div>
+      <span>Adhoc</span>
+    </a>
+
+    <div class="results-header-search">
+      <div class="search-form-wrap" style="margin-bottom:0">
+        <form action="{% url 'adhoc:search' %}" method="GET" id="searchForm" class="search-box">
+          <input type="hidden" name="category" id="catInput" value="{{ category }}">
+          <input 
+            type="text" 
+            name="q" 
+            id="searchInput" 
+            class="search-input" 
+            value="{{ query }}" 
+            placeholder="Search Adhoc..." 
+            autocomplete="off" 
+            spellcheck="false" 
+            required
+          >
+          <button type="button" class="search-clear" id="clearBtn" aria-label="Clear search">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+          <button type="submit" class="search-submit-btn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <span>Search</span>
+          </button>
+        </form>
+        <div class="suggestions-dropdown" id="suggestionsBox"></div>
+      </div>
+    </div>
+
+    <div class="nav-links">
+      <a href="{% url 'adhoc:browser' %}" class="nav-link" title="Open in Browser mode">Browser</a>
+      {% if user.is_authenticated %}
+        <a href="{% url 'adhoc:profile' %}" class="nav-link" style="display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--accent)">
+          <span style="width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:12px">{{ user.username|slice:":1"|upper }}</span>
+          <span>{{ user.username }}</span>
+        </a>
+        <a href="{% url 'adhoc:logout' %}" class="nav-link" title="Sign Out">Sign Out</a>
+      {% else %}
+        <a href="{% url 'adhoc:login' %}?next={{ request.get_full_path|urlencode }}" class="nav-link" style="font-weight:600">Sign In</a>
+      {% endif %}
+      <button class="nav-btn" id="themeToggle" aria-label="Toggle theme"></button>
+    </div>
+  </header>
+
+  <!-- Category Filter Tabs -->
+  <nav class="results-tabs" aria-label="Search Categories">
+    <a href="{% url 'adhoc:search' %}?q={{ query|urlencode }}&category=all" class="results-tab {% if category == 'all' %}active{% endif %}">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+      All
+    </a>
+    <a href="{% url 'adhoc:search' %}?q={{ query|urlencode }}&category=news" class="results-tab {% if category == 'news' %}active{% endif %}">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8z"/></svg>
+      News
+    </a>
+    <a href="{% url 'adhoc:search' %}?q={{ query|urlencode }}&category=tech" class="results-tab {% if category == 'tech' %}active{% endif %}">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+      Tech & Code
+    </a>
+    <a href="{% url 'adhoc:search' %}?q={{ query|urlencode }}&category=images" class="results-tab {% if category == 'images' %}active{% endif %}">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+      Images
+    </a>
+  </nav>
+
+  <!-- Main Content Layout -->
+  <main class="results-layout">
+    <!-- Results Column -->
+    <section>
+      <div class="results-meta">
+        About {{ total }} results ({{ duration }} seconds) &bull; Page {{ page }}
+      </div>
+
+      <!-- Instant Answer / Knowledge Box -->
+      {% if instant_answer %}
+      <article class="instant-card">
+        <div class="instant-header">
+          <h2 class="instant-title">{{ instant_answer.heading }}</h2>
+          <span class="instant-badge">Instant Answer</span>
+        </div>
+        <div class="instant-body">
+          {% if instant_answer.image %}
+          <img src="{{ instant_answer.image }}" alt="{{ instant_answer.heading }}" class="instant-img">
+          {% endif %}
+          <div class="instant-text">
+            <p>{{ instant_answer.abstract }}</p>
+            {% if instant_answer.source_url %}
+            <a href="{{ instant_answer.source_url }}" target="_blank" rel="noopener" class="instant-source">
+              <span>Read more on {{ instant_answer.source_name }}</span> &rarr;
+            </a>
+            {% endif %}
+          </div>
+        </div>
+      </article>
+      {% endif %}
+
+      <!-- Search Results List -->
+      {% if results %}
+      <div class="result-list">
+        {% for item in results %}
+        <article class="result-card">
+          <div class="result-source-row">
+            {% if item.favicon %}
+            <img src="{{ item.favicon }}" alt="" class="result-favicon" onerror="this.style.display='none'">
+            {% endif %}
+            <span class="result-domain">{{ item.domain|default:item.url }}</span>
+          </div>
+          <h2 class="result-title">
+            <a href="{{ item.url }}" target="_blank" rel="noopener">{{ item.title }}</a>
+          </h2>
+          <p class="result-snippet">{{ item.snippet }}</p>
+          <div class="result-actions">
+            <a href="{{ item.url }}" target="_blank" rel="noopener" class="result-action-link">
+              <span>Visit website</span>
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>
+            </a>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+
+      <!-- Pagination -->
+      <div class="pagination-row">
+        {% if prev_page %}
+        <a href="{% url 'adhoc:search' %}?q={{ query|urlencode }}&category={{ category }}&page={{ prev_page }}" class="page-btn">
+          &larr; Previous Page
+        </a>
+        {% endif %}
+        <span style="font-size:14px;color:var(--text-muted);font-weight:600">Page {{ page }}</span>
+        <a href="{% url 'adhoc:search' %}?q={{ query|urlencode }}&category={{ category }}&page={{ next_page }}" class="page-btn">
+          Next Page &rarr;
+        </a>
+      </div>
+
+      {% else %}
+      <!-- Empty State -->
+      <div class="instant-card" style="text-align:center;padding:48px 24px">
+        <h2 style="font-size:22px;margin-bottom:8px">No results found for "{{ query }}"</h2>
+        <p style="color:var(--text-secondary);margin-bottom:20px">
+          Try checking for spelling errors, using more general terms, or exploring other categories.
+        </p>
+        <a href="{% url 'adhoc:home' %}" class="page-btn">Back to Adhoc Home</a>
+      </div>
+      {% endif %}
+    </section>
+
+    <!-- Sidebar Column -->
+    <aside class="results-sidebar">
+      <!-- Related Searches -->
+      {% if suggestions %}
+      <div class="sidebar-card">
+        <h3 class="sidebar-title">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          Related Searches
+        </h3>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">
+          {% for s in suggestions %}
+          <a href="{% url 'adhoc:search' %}?q={{ s|urlencode }}&category={{ category }}" class="related-pill">
+            {{ s }}
+          </a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Adhoc Features Card -->
+      <div class="sidebar-card">
+        <h3 class="sidebar-title">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          Adhoc Privacy Guarantee
+        </h3>
+        <p style="font-size:13px;color:var(--text-secondary);line-height:1.5;margin-bottom:12px">
+          Adhoc does not track your search queries, save your personal profile, or sell search history to advertising brokers.
+        </p>
+        <div style="display:flex;gap:6px;flex-direction:column;font-size:12px;color:var(--text-muted)">
+          <div>&check; Zero search trackers</div>
+          <div>&check; Direct clean results</div>
+          <div>&check; Free &amp; Open Source</div>
+        </div>
+      </div>
+
+      <!-- Quick Shortcuts -->
+      <div class="sidebar-card">
+        <h3 class="sidebar-title">Quick Search</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <a href="{% url 'adhoc:search' %}?q=python" class="related-pill">Python</a>
+          <a href="{% url 'adhoc:search' %}?q=django" class="related-pill">Django</a>
+          <a href="{% url 'adhoc:search' %}?q=github" class="related-pill">GitHub</a>
+          <a href="{% url 'adhoc:search' %}?q=wikipedia" class="related-pill">Wikipedia</a>
+          <a href="{% url 'adhoc:search' %}?q=stackoverflow" class="related-pill">Stack Overflow</a>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Footer -->
+  <footer class="adhoc-footer">
+    <div><strong>Adhoc Search</strong> &bull; Private &amp; Independent Web Search</div>
+    <div class="footer-links">
+      <a href="{% url 'adhoc:home' %}" class="footer-link">Home</a>
+      <a href="{% url 'adhoc:browser' %}" class="footer-link">Browser Mode</a>
+      <a href="{% url 'adhoc:api_search' %}?q={{ query|urlencode }}" class="footer-link" target="_blank">JSON API</a>
+    </div>
+  </footer>
+
+  <script src="{% static 'adhoc/search.js' %}"></script>
+</body>
+</html>

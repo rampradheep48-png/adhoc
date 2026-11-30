@@ -1,0 +1,63 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Account Profile — Adhoc</title>
+  <link rel="stylesheet" href="{% static 'adhoc/auth.css' %}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2225%22 fill=%22%232563eb%22/><text y=%2268%22 x=%2222%22 font-size=%2265%22 font-weight=%22bold%22 fill=%22white%22>A</text></svg>">
+</head>
+<body class="auth-body">
+  <header class="auth-nav">
+    <a href="{% url 'adhoc:home' %}" class="auth-brand" title="Back to Adhoc Home">
+      <div class="auth-brand-badge">A</div>
+      <span>Adhoc</span>
+    </a>
+    <div style="display:flex;align-items:center;gap:12px">
+      <a href="{% url 'adhoc:home' %}" style="font-size:14px;color:var(--auth-text-sub);text-decoration:none;font-weight:500">Back to Search</a>
+      <button id="themeToggle" class="social-btn" style="width:38px;height:38px;padding:0;border-radius:50%" aria-label="Toggle theme"></button>
+    </div>
+  </header>
+
+  <main class="auth-wrapper">
+    <div class="profile-card">
+      <div class="profile-top">
+        <div class="profile-avatar">
+          {{ user.username|slice:":1"|upper }}
+        </div>
+        <div class="profile-meta">
+          <h2>{{ user.first_name }} {{ user.last_name|default:user.username }}</h2>
+          <p>{{ user.email|default:"No email associated" }}</p>
+          <span style="display:inline-block;margin-top:6px;font-size:11px;font-weight:700;color:var(--auth-success);background:var(--auth-success-bg);padding:3px 8px;border-radius:20px;border:1px solid var(--auth-success-border)">Active Account</span>
+        </div>
+      </div>
+
+      <div class="profile-stats-grid">
+        <div class="stat-box">
+          <div class="stat-label">Username</div>
+          <div class="stat-value">@{{ user.username }}</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Member Since</div>
+          <div class="stat-value">{{ user.date_joined|date:"M Y" }}</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Last Active</div>
+          <div class="stat-value">{{ user.last_login|timesince }} ago</div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:12px;margin-top:20px;flex-wrap:wrap">
+        <a href="{% url 'adhoc:home' %}" class="auth-submit-btn" style="flex:1;text-decoration:none;text-align:center">
+          <span>Go to Search</span>
+        </a>
+        <a href="{% url 'adhoc:logout' %}" class="social-btn" style="padding:13px 20px;color:var(--auth-error);border-color:var(--auth-error-border)">
+          <span>Sign Out</span>
+        </a>
+      </div>
+    </div>
+  </main>
+
+  <script src="{% static 'adhoc/auth.js' %}"></script>
+</body>
+</html>
