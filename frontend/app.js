@@ -29,7 +29,6 @@ const appShell = document.getElementById("appShell");
 const loginForm = document.getElementById("loginForm");
 const loginUser = document.getElementById("loginUser");
 const loginPass = document.getElementById("loginPass");
-const fillDemoBtn = document.getElementById("fillDemoBtn");
 const logoutBtn = document.getElementById("logoutBtn");
 const userAvatar = document.getElementById("userAvatar");
 const userNameText = document.getElementById("userNameText");
@@ -399,33 +398,11 @@ function showAppShell(user) {
   }
 }
 
-document.querySelectorAll("[data-quick-user]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const u = btn.getAttribute("data-quick-user");
-    const p = btn.getAttribute("data-quick-pass");
-    if (loginUser) loginUser.value = u;
-    if (loginPass) loginPass.value = p;
-    showToast(`Filled credentials for @${u}`, "info");
-    const submitBtn = document.getElementById("loginSubmitBtn");
-    if (submitBtn) submitBtn.focus();
-  });
-});
-
 if (fillAdminBtn) {
   fillAdminBtn.addEventListener("click", () => {
-    loginUser.value = "admin";
-    loginPass.value = "admin123";
-    showToast("Filled Admin credentials: admin / admin123 (Full Access)", "info");
-    document.getElementById("loginSubmitBtn").focus();
-  });
-}
-
-if (fillDemoBtn) {
-  fillDemoBtn.addEventListener("click", () => {
-    loginUser.value = "employee";
-    loginPass.value = "employee1";
-    showToast("Filled Admin Lite credentials: employee / employee1 (Purchase Only)", "info");
-    document.getElementById("loginSubmitBtn").focus();
+    loginUser.value = "adhoc_owner";
+    loginPass.value = "";
+    loginPass.focus();
   });
 }
 
