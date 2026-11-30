@@ -12,3 +12,6 @@ scratch/
 .vercel/
 scratch_*.py
 test_mysql_conn.py
+
+.vercel
+.env*
