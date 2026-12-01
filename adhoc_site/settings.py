@@ -18,10 +18,12 @@ if env_file.exists():
                 os.environ.setdefault(k.strip(), v.strip())
 
 IS_VERCEL = bool(os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV'))
+IS_RENDER = bool(os.environ.get('RENDER'))
+IS_HOSTED = IS_VERCEL or IS_RENDER
 
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-adhoc-software-dev-key')
 
-DEBUG = os.environ.get('DEBUG', 'True' if not IS_VERCEL else 'False').lower() in ('1', 'true', 'yes')
+DEBUG = os.environ.get('DEBUG', 'False' if IS_HOSTED else 'True').lower() in ('1', 'true', 'yes')
 
 ALLOWED_HOSTS = ['*', '.vercel.app', '127.0.0.1', 'localhost']
 if os.environ.get('ALLOWED_HOSTS'):
@@ -81,7 +83,7 @@ if os.environ.get('VERCEL_URL'):
 if os.environ.get('CSRF_TRUSTED_ORIGINS'):
     CSRF_TRUSTED_ORIGINS.extend([u.strip() for u in os.environ['CSRF_TRUSTED_ORIGINS'].split(',') if u.strip()])
 
-if IS_VERCEL:
+if IS_HOSTED:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
@@ -121,6 +123,9 @@ CLOUD_DATABASE_URL = (
     or os.environ.get('POSTGRES_PRISMA_URL')
     or ''
 ).strip()
+
+if IS_RENDER and not CLOUD_DATABASE_URL:
+    raise RuntimeError('DATABASE_URL must be configured for Render deployments.')
 
 
 def parse_database_url(url: str) -> dict:
@@ -214,11 +219,11 @@ if CLOUD_DATABASE_URL:
     DATABASES = {'default': parse_database_url(CLOUD_DATABASE_URL)}
 else:
     mysql_is_live = False
-    if not IS_VERCEL and DB_ENGINE in ('mysql', 'mariadb') and DB_PASSWORD:
+    if not IS_HOSTED and DB_ENGINE in ('mysql', 'mariadb') and DB_PASSWORD:
         mysql_is_live = check_mysql(DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD)
 
     postgres_is_live = False
-    if not IS_VERCEL and not mysql_is_live:
+    if not IS_HOSTED and not mysql_is_live:
         postgres_is_live = check_postgres('localhost', '5432', 'adhoc_db', 'postgres', 'postgres')
 
     if mysql_is_live:
@@ -250,8 +255,8 @@ else:
             }
         }
     else:
-        sqlite_path = Path('/tmp/db.sqlite3') if IS_VERCEL else (BASE_DIR / 'db.sqlite3')
-        if not IS_VERCEL:
+        sqlite_path = Path('/tmp/db.sqlite3') if IS_HOSTED else (BASE_DIR / 'db.sqlite3')
+        if not IS_HOSTED:
             print(f"[Database Notice] Falling back to SQLite ({sqlite_path}) so the application stays operational.")
         DATABASES = {
             'default': {
@@ -270,7 +275,7 @@ USE_TZ = True
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = '/media/'
-MEDIA_ROOT = Path('/tmp/media') if IS_VERCEL else (BASE_DIR / 'media')
+MEDIA_ROOT = Path('/tmp/media') if IS_HOSTED else (BASE_DIR / 'media')
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 LOGIN_URL = '/login/'

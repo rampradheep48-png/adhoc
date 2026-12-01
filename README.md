@@ -45,6 +45,11 @@ An enterprise-grade Django 6 + PostgreSQL + Vanilla JavaScript application combi
 | Accountant | `accountant` | `accountant123` |
 | Store / GR User | `store` | `store123` |
 
+## Render Deployment
+The root `render.yaml` defines a free Render web service and a free PostgreSQL database. In the Render Dashboard, create a Blueprint from this repository and select the `render.yaml` Blueprint file. The deployment installs Gunicorn, collects static files, runs database migrations, and generates a Django `SECRET_KEY`.
+
+**Free-tier limitations:** the PostgreSQL database expires 30 days after creation, and the web service can spin down when idle. Uploaded invoice and quotation files use the web service's temporary filesystem and can be lost on restarts or redeploys. Do not use this configuration for data that must be retained; upgrade the database and configure persistent file storage for production.
+
 ## Local Setup & Run Instructions
 1. Ensure PostgreSQL is running with database `adhoc_db` configured via `.env` or environment variables (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`).
 2. Activate `.venv` and run migrations + seed:

@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: adhoc-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --no-input && python manage.py migrate
+    startCommand: gunicorn adhoc_site.wsgi:application
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: adhoc-db
+          property: connectionString
+
+databases:
+  - name: adhoc-db
+    databaseName: adhoc_db
+    user: adhoc_user
+    plan: free
