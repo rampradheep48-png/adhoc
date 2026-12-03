@@ -1,16 +1,19 @@
+import datetime
 import json
 from decimal import Decimal
+from functools import wraps
 from django.shortcuts import get_object_or_404
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseNotAllowed, FileResponse, Http404
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 from .models import (
     Employee, DEPARTMENT_CHOICES, PurchaseOrder, PurchaseOrderItem, PO_STATUS_CHOICES,
     GoodsReceipt, GoodsReceiptItem, SupplierInvoice, VendorPayment
 )
+from .procurement_engine import next_sequential_code
 
 
 def serialize_employee(emp: Employee) -> dict:
@@ -125,6 +128,16 @@ def get_user_role(user):
     return "ADMIN_LITE"
 
 
+def require_api_auth(view_func):
+    """Ensure API requests belong to an authenticated session; return 401 JSON otherwise."""
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not request.user or not request.user.is_authenticated:
+            return JsonResponse({"success": False, "error": "Authentication required."}, status=401)
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
 @csrf_exempt
 def api_login(request):
     """
@@ -227,6 +240,7 @@ def api_current_user(request):
 # -----------------------------------------------------------------------------
 
 @csrf_exempt
+@require_api_auth
 def api_employees_list_create(request):
     """
     GET  /api/employees/ -> List employees with optional search (?q=) and filter (?dept=)
@@ -293,13 +307,19 @@ def api_employees_list_create(request):
         if errors:
             return JsonResponse({"success": False, "errors": errors}, status=400)
 
-        emp = Employee.objects.create(
-            emp_id=emp_id,
-            name=name,
-            email=email,
-            department=department,
-            designation=designation,
-        )
+        try:
+            emp = Employee.objects.create(
+                emp_id=emp_id,
+                name=name,
+                email=email,
+                department=department,
+                designation=designation,
+            )
+        except IntegrityError:
+            return JsonResponse(
+                {"success": False, "error": f"Employee ID '{emp_id}' or email '{email}' already exists."},
+                status=400,
+            )
 
         return JsonResponse({
             "success": True,
@@ -311,6 +331,7 @@ def api_employees_list_create(request):
 
 
 @csrf_exempt
+@require_api_auth
 def api_employee_detail_update_delete(request, pk):
     """
     GET    /api/employees/<pk>/ -> Retrieve single employee
@@ -368,7 +389,13 @@ def api_employee_detail_update_delete(request, pk):
         emp.email = email
         emp.department = department
         emp.designation = designation
-        emp.save()
+        try:
+            emp.save()
+        except IntegrityError:
+            return JsonResponse(
+                {"success": False, "error": f"Employee ID '{emp_id}' or email '{email}' is already registered."},
+                status=400,
+            )
 
         return JsonResponse({
             "success": True,
@@ -388,6 +415,7 @@ def api_employee_detail_update_delete(request, pk):
     return HttpResponseNotAllowed(["GET", "PUT", "PATCH", "DELETE"])
 
 
+@require_api_auth
 def api_departments(request):
     """
     GET /api/departments/
@@ -401,6 +429,7 @@ def api_departments(request):
 # -----------------------------------------------------------------------------
 
 @csrf_exempt
+@require_api_auth
 def api_po_list_create(request):
     """
     GET  /api/purchase-orders/ -> List POs with optional search (?q=) and status filter (?status=)
@@ -464,6 +493,12 @@ def api_po_list_create(request):
 
         if not order_date:
             errors["order_date"] = "Order date is required."
+        else:
+            try:
+                datetime.date.fromisoformat(order_date[:10])
+                order_date = order_date[:10]
+            except ValueError:
+                errors["order_date"] = "Order date must be YYYY-MM-DD."
 
         try:
             discount_value = Decimal(str(raw_discount_value or 0))
@@ -538,7 +573,7 @@ def api_po_list_create(request):
         amount_after_tax = subtotal + tax_amount
 
         # 4. Discount
-        if discount_type == "percent":
+        if discount_type in ("percent", "percentage"):
             calc_discount = round(amount_after_tax * (discount_value / Decimal("100.00")), 2)
         else:
             calc_discount = discount_value
@@ -551,35 +586,38 @@ def api_po_list_create(request):
         if errors:
             return JsonResponse({"success": False, "errors": errors}, status=400)
 
-        with transaction.atomic():
-            po = PurchaseOrder.objects.create(
-                po_number=po_number,
-                vendor_name=vendor_name,
-                company_details=company_details,
-                company_queries=company_queries,
-                order_date=order_date,
-                subtotal_amount=subtotal,
-                tax_rate=tax_rate,
-                tax_amount=tax_amount,
-                amount_after_tax=amount_after_tax,
-                discount_type=discount_type if discount_type in ("fixed", "percent") else "fixed",
-                discount_value=discount_value,
-                discount_amount=calc_discount,
-                total_amount=net_amount,
-                status=status_val,
-                description=description,
-            )
-
-            for item_data in parsed_items:
-                PurchaseOrderItem.objects.create(
-                    purchase_order=po,
-                    product_name=item_data["product_name"],
-                    product_type=item_data["product_type"],
-                    quantity=item_data["quantity"],
-                    unit_price=item_data["unit_price"],
-                    discount_percent=item_data["discount_percent"],
-                    line_total=item_data["line_total"],
+        try:
+            with transaction.atomic():
+                po = PurchaseOrder.objects.create(
+                    po_number=po_number,
+                    vendor_name=vendor_name,
+                    company_details=company_details,
+                    company_queries=company_queries,
+                    order_date=order_date,
+                    subtotal_amount=subtotal,
+                    tax_rate=tax_rate,
+                    tax_amount=tax_amount,
+                    amount_after_tax=amount_after_tax,
+                    discount_type="percent" if discount_type in ("percent", "percentage") else "fixed",
+                    discount_value=discount_value,
+                    discount_amount=calc_discount,
+                    total_amount=net_amount,
+                    status=status_val,
+                    description=description,
                 )
+
+                for item_data in parsed_items:
+                    PurchaseOrderItem.objects.create(
+                        purchase_order=po,
+                        product_name=item_data["product_name"],
+                        product_type=item_data["product_type"],
+                        quantity=item_data["quantity"],
+                        unit_price=item_data["unit_price"],
+                        discount_percent=item_data["discount_percent"],
+                        line_total=item_data["line_total"],
+                    )
+        except IntegrityError:
+            return JsonResponse({"success": False, "error": f"PO Number '{po_number}' already exists."}, status=400)
 
         return JsonResponse({
             "success": True,
@@ -591,6 +629,7 @@ def api_po_list_create(request):
 
 
 @csrf_exempt
+@require_api_auth
 def api_po_detail_update_delete(request, pk):
     """
     GET    /api/purchase-orders/<pk>/ -> Retrieve single PO with items
@@ -636,6 +675,12 @@ def api_po_detail_update_delete(request, pk):
 
         if not order_date:
             errors["order_date"] = "Order date is required."
+        else:
+            try:
+                datetime.date.fromisoformat(order_date[:10])
+                order_date = order_date[:10]
+            except ValueError:
+                errors["order_date"] = "Order date must be YYYY-MM-DD."
 
         try:
             discount_value = Decimal(str(raw_discount_value or 0))
@@ -690,62 +735,65 @@ def api_po_detail_update_delete(request, pk):
         if errors:
             return JsonResponse({"success": False, "errors": errors}, status=400)
 
-        with transaction.atomic():
-            po.po_number = po_number
-            po.vendor_name = vendor_name
-            po.company_details = company_details
-            po.company_queries = company_queries
-            po.order_date = order_date
-            po.status = status_val
-            po.description = description
-            po.discount_type = discount_type if discount_type in ("fixed", "percent") else "fixed"
-            po.discount_value = discount_value
+        try:
+            with transaction.atomic():
+                po.po_number = po_number
+                po.vendor_name = vendor_name
+                po.company_details = company_details
+                po.company_queries = company_queries
+                po.order_date = order_date
+                po.status = status_val
+                po.description = description
+                po.discount_type = "percent" if discount_type in ("percent", "percentage") else "fixed"
+                po.discount_value = discount_value
 
-            if raw_items is not None and parsed_items:
-                po.items.all().delete()
-                subtotal = sum(i["line_total"] for i in parsed_items)
-                for item_data in parsed_items:
-                    PurchaseOrderItem.objects.create(
-                        purchase_order=po,
-                        product_name=item_data["product_name"],
-                        product_type=item_data["product_type"],
-                        quantity=item_data["quantity"],
-                        unit_price=item_data["unit_price"],
-                        discount_percent=item_data["discount_percent"],
-                        line_total=item_data["line_total"],
-                    )
-            else:
-                # Recalculate based on existing items
-                subtotal = sum(item.line_total for item in po.items.all())
-                if subtotal == Decimal("0.00") and data.get("total_amount"):
-                    try:
-                        subtotal = Decimal(str(data.get("total_amount")))
-                    except Exception:
-                        pass
+                if raw_items is not None and parsed_items:
+                    po.items.all().delete()
+                    subtotal = sum(i["line_total"] for i in parsed_items)
+                    for item_data in parsed_items:
+                        PurchaseOrderItem.objects.create(
+                            purchase_order=po,
+                            product_name=item_data["product_name"],
+                            product_type=item_data["product_type"],
+                            quantity=item_data["quantity"],
+                            unit_price=item_data["unit_price"],
+                            discount_percent=item_data["discount_percent"],
+                            line_total=item_data["line_total"],
+                        )
+                else:
+                    # Recalculate based on existing items
+                    subtotal = sum(item.line_total for item in po.items.all())
+                    if subtotal == Decimal("0.00") and data.get("total_amount"):
+                        try:
+                            subtotal = Decimal(str(data.get("total_amount")))
+                        except Exception:
+                            pass
 
-            try:
-                tax_rate = Decimal(str(data.get("tax_rate", getattr(po, "tax_rate", 8.00))))
-                if tax_rate < 0:
-                    tax_rate = Decimal("0.00")
-            except Exception:
-                tax_rate = Decimal("8.00")
+                try:
+                    tax_rate = Decimal(str(data.get("tax_rate", getattr(po, "tax_rate", 8.00))))
+                    if tax_rate < 0:
+                        tax_rate = Decimal("0.00")
+                except Exception:
+                    tax_rate = Decimal("8.00")
 
-            tax_amount = round(subtotal * (tax_rate / Decimal("100.00")), 2)
-            amount_after_tax = subtotal + tax_amount
+                tax_amount = round(subtotal * (tax_rate / Decimal("100.00")), 2)
+                amount_after_tax = subtotal + tax_amount
 
-            if po.discount_type == "percent":
-                calc_discount = round(amount_after_tax * (discount_value / Decimal("100.00")), 2)
-            else:
-                calc_discount = discount_value
+                if po.discount_type == "percent":
+                    calc_discount = round(amount_after_tax * (discount_value / Decimal("100.00")), 2)
+                else:
+                    calc_discount = discount_value
 
-            calc_discount = min(calc_discount, amount_after_tax)
-            po.subtotal_amount = subtotal
-            po.tax_rate = tax_rate
-            po.tax_amount = tax_amount
-            po.amount_after_tax = amount_after_tax
-            po.discount_amount = calc_discount
-            po.total_amount = max(Decimal("0.00"), amount_after_tax - calc_discount)
-            po.save()
+                calc_discount = min(calc_discount, amount_after_tax)
+                po.subtotal_amount = subtotal
+                po.tax_rate = tax_rate
+                po.tax_amount = tax_amount
+                po.amount_after_tax = amount_after_tax
+                po.discount_amount = calc_discount
+                po.total_amount = max(Decimal("0.00"), amount_after_tax - calc_discount)
+                po.save()
+        except IntegrityError:
+            return JsonResponse({"success": False, "error": f"PO Number '{po_number}' is already registered."}, status=400)
 
         return JsonResponse({
             "success": True,
@@ -764,6 +812,7 @@ def api_po_detail_update_delete(request, pk):
     return HttpResponseNotAllowed(["GET", "PUT", "PATCH", "DELETE"])
 
 
+@require_api_auth
 def api_po_statuses(request):
     """
     GET /api/purchase-orders/statuses/
@@ -1031,6 +1080,7 @@ def serialize_supplier_invoice(inv: SupplierInvoice) -> dict:
 
 
 @csrf_exempt
+@require_api_auth
 def api_goods_receipts_list_create(request):
     """
     GET /api/goods-receipts/
@@ -1070,53 +1120,73 @@ def api_goods_receipts_list_create(request):
         except Exception as e:
             return JsonResponse({"success": False, "error": f"Invalid JSON: {str(e)}"}, status=400)
 
-        grn_number = (data.get("grn_number") or "").strip()
-        if not grn_number:
-            last = GoodsReceipt.objects.order_by("-id").first()
-            next_num = (last.id + 1) if last else 1
-            grn_number = f"GRN-2026-{next_num:03d}"
+        explicit_grn = (data.get("grn_number") or "").strip()
 
         po_id = data.get("po_id")
         po_obj = None
         if po_id:
-            po_obj = PurchaseOrder.objects.filter(id=po_id).first()
+            try:
+                po_obj = PurchaseOrder.objects.filter(id=int(po_id)).first()
+            except (ValueError, TypeError):
+                return JsonResponse({"success": False, "error": "Invalid po_id."}, status=400)
 
         vendor_name = (data.get("vendor_name") or (po_obj.vendor_name if po_obj else "")).strip()
-        received_date = data.get("received_date") or None
-        if not received_date:
-            import datetime
-            received_date = datetime.date.today().isoformat()
+        if not vendor_name:
+            return JsonResponse({"success": False, "error": "Vendor / Supplier name is required."}, status=400)
 
-        with transaction.atomic():
-            grn = GoodsReceipt.objects.create(
-                grn_number=grn_number,
-                purchase_order=po_obj,
-                vendor_name=vendor_name,
-                challan_number=(data.get("challan_number") or "").strip(),
-                received_date=received_date,
-                received_by=(data.get("received_by") or "Warehouse Officer").strip(),
-                warehouse_location=(data.get("warehouse_location") or "Main Warehouse Bay A").strip(),
-                qc_status=data.get("qc_status") or "Accepted",
-                remarks=(data.get("remarks") or "").strip(),
-            )
+        received_date = data.get("received_date") or datetime.date.today().isoformat()
+        try:
+            datetime.date.fromisoformat(str(received_date)[:10])
+            received_date = str(received_date)[:10]
+        except ValueError:
+            return JsonResponse({"success": False, "error": "Received date must be YYYY-MM-DD."}, status=400)
 
-            items_in = data.get("items", [])
-            for item in items_in:
-                p_name = (item.get("product_name") or "").strip()
-                if not p_name:
-                    continue
-                recv_q = max(0, int(item.get("received_quantity", 1)))
-                acc_q = max(0, int(item.get("accepted_quantity", recv_q)))
-                rej_q = max(0, int(item.get("rejected_quantity", 0)))
-                GoodsReceiptItem.objects.create(
-                    goods_receipt=grn,
-                    product_name=p_name,
-                    ordered_quantity=max(1, int(item.get("ordered_quantity", 1))),
-                    received_quantity=recv_q,
-                    accepted_quantity=acc_q,
-                    rejected_quantity=rej_q,
-                    condition=(item.get("condition") or "Passed QC").strip(),
-                )
+        grn = None
+        for _ in range(10):
+            grn_number = explicit_grn or next_sequential_code(GoodsReceipt, "grn_number", "GRN-2026-", width=3)
+            try:
+                with transaction.atomic():
+                    grn = GoodsReceipt.objects.create(
+                        grn_number=grn_number,
+                        purchase_order=po_obj,
+                        vendor_name=vendor_name,
+                        challan_number=(data.get("challan_number") or "").strip(),
+                        received_date=received_date,
+                        received_by=(data.get("received_by") or "Warehouse Officer").strip(),
+                        warehouse_location=(data.get("warehouse_location") or "Main Warehouse Bay A").strip(),
+                        qc_status=data.get("qc_status") or "Accepted",
+                        remarks=(data.get("remarks") or "").strip(),
+                    )
+
+                    items_in = data.get("items", [])
+                    for item in items_in:
+                        p_name = (item.get("product_name") or "").strip()
+                        if not p_name:
+                            continue
+                        try:
+                            ord_q = max(1, int(item.get("ordered_quantity", 1) or 1))
+                            recv_q = max(0, int(item.get("received_quantity", 1) or 0))
+                            acc_q = max(0, int(item.get("accepted_quantity", recv_q) or 0))
+                            rej_q = max(0, int(item.get("rejected_quantity", 0) or 0))
+                        except (ValueError, TypeError):
+                            raise ValueError("Item quantities must be integers.")
+                        GoodsReceiptItem.objects.create(
+                            goods_receipt=grn,
+                            product_name=p_name,
+                            ordered_quantity=ord_q,
+                            received_quantity=recv_q,
+                            accepted_quantity=acc_q,
+                            rejected_quantity=rej_q,
+                            condition=(item.get("condition") or "Passed QC").strip(),
+                        )
+                break
+            except ValueError as ve:
+                return JsonResponse({"success": False, "error": str(ve)}, status=400)
+            except IntegrityError:
+                if explicit_grn:
+                    return JsonResponse({"success": False, "error": f"GRN number '{explicit_grn}' already exists."}, status=400)
+        if not grn:
+            return JsonResponse({"success": False, "error": "Could not allocate unique GRN number."}, status=500)
 
         return JsonResponse({
             "success": True,
@@ -1128,6 +1198,7 @@ def api_goods_receipts_list_create(request):
 
 
 @csrf_exempt
+@require_api_auth
 def api_goods_receipt_delete(request, pk):
     """DELETE /api/goods-receipts/<id>/"""
     if request.method != "DELETE":
@@ -1142,6 +1213,7 @@ def api_goods_receipt_delete(request, pk):
 
 
 @csrf_exempt
+@require_api_auth
 def api_supplier_invoices_list_create(request):
     """
     GET /api/supplier-invoices/
@@ -1186,11 +1258,7 @@ def api_supplier_invoices_list_create(request):
             except Exception as e:
                 return JsonResponse({"success": False, "error": f"Invalid JSON: {str(e)}"}, status=400)
 
-        inv_num = (data.get("invoice_number") or "").strip()
-        if not inv_num:
-            last = SupplierInvoice.objects.order_by("-id").first()
-            next_num = (last.id + 1) if last else 1
-            inv_num = f"INV-2026-{next_num:04d}"
+        explicit_inv_num = (data.get("invoice_number") or "").strip()
 
         po_id = data.get("po_id")
         po_obj = None
@@ -1198,19 +1266,27 @@ def api_supplier_invoices_list_create(request):
             try:
                 po_obj = PurchaseOrder.objects.filter(id=int(po_id)).first()
             except (ValueError, TypeError):
-                pass
+                return JsonResponse({"success": False, "error": "Invalid po_id."}, status=400)
 
         vendor_name = (data.get("vendor_name") or (po_obj.vendor_name if po_obj else "")).strip()
         if not vendor_name:
             return JsonResponse({"success": False, "error": "Supplier name is required"}, status=400)
 
-        import datetime
-        inv_date = data.get("invoice_date") or datetime.date.today().isoformat()
-        due_date = data.get("due_date") or (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+        inv_date = str(data.get("invoice_date") or datetime.date.today().isoformat())[:10]
+        due_date = str(data.get("due_date") or (datetime.date.today() + datetime.timedelta(days=30)).isoformat())[:10]
+        try:
+            datetime.date.fromisoformat(inv_date)
+            datetime.date.fromisoformat(due_date)
+        except ValueError:
+            return JsonResponse({"success": False, "error": "Invoice date and due date must be YYYY-MM-DD."}, status=400)
 
-        inv_amt = float(data.get("invoice_amount", 0.0))
-        tax_amt = float(data.get("tax_amount", 0.0))
-        tot_pay = float(data.get("total_payable", inv_amt + tax_amt))
+        try:
+            inv_amt = float(data.get("invoice_amount") or 0.0)
+            tax_amt = float(data.get("tax_amount") or 0.0)
+            tot_pay = float(data.get("total_payable") or (inv_amt + tax_amt))
+            qty_val = max(1, int(data.get("quantity") or 1))
+        except (ValueError, TypeError):
+            return JsonResponse({"success": False, "error": "Invalid numeric values for invoice amount, tax, or quantity."}, status=400)
 
         uploaded_file = request.FILES.get("invoice_file")
         file_name = (data.get("invoice_file_name") or "").strip()
@@ -1219,22 +1295,33 @@ def api_supplier_invoices_list_create(request):
 
         base64_data = data.get("invoice_file_base64")
 
-        inv = SupplierInvoice.objects.create(
-            invoice_number=inv_num,
-            purchase_order=po_obj,
-            vendor_name=vendor_name,
-            invoice_date=inv_date,
-            due_date=due_date,
-            payment_terms=data.get("payment_terms") or "Net 30",
-            quantity=int(data.get("quantity") or 1),
-            invoice_amount=Decimal(str(round(inv_amt, 2))),
-            tax_amount=Decimal(str(round(tax_amt, 2))),
-            total_payable=Decimal(str(round(tot_pay, 2))),
-            payment_status=data.get("payment_status") or "Pending",
-            invoice_file=uploaded_file if uploaded_file else None,
-            invoice_file_name=file_name,
-            notes=(data.get("notes") or "").strip(),
-        )
+        inv = None
+        for _ in range(10):
+            inv_num = explicit_inv_num or next_sequential_code(SupplierInvoice, "invoice_number", "INV-2026-", width=4)
+            try:
+                with transaction.atomic():
+                    inv = SupplierInvoice.objects.create(
+                        invoice_number=inv_num,
+                        purchase_order=po_obj,
+                        vendor_name=vendor_name,
+                        invoice_date=inv_date,
+                        due_date=due_date,
+                        payment_terms=data.get("payment_terms") or "Net 30",
+                        quantity=qty_val,
+                        invoice_amount=Decimal(str(round(inv_amt, 2))),
+                        tax_amount=Decimal(str(round(tax_amt, 2))),
+                        total_payable=Decimal(str(round(tot_pay, 2))),
+                        payment_status=data.get("payment_status") or "Pending",
+                        invoice_file=uploaded_file if uploaded_file else None,
+                        invoice_file_name=file_name,
+                        notes=(data.get("notes") or "").strip(),
+                    )
+                break
+            except IntegrityError:
+                if explicit_inv_num:
+                    return JsonResponse({"success": False, "error": f"Supplier Invoice '{explicit_inv_num}' already exists."}, status=400)
+        if not inv:
+            return JsonResponse({"success": False, "error": "Could not allocate unique invoice number."}, status=500)
 
         if not uploaded_file and base64_data and file_name:
             import base64
@@ -1256,6 +1343,7 @@ def api_supplier_invoices_list_create(request):
     return HttpResponseNotAllowed(["GET", "POST"])
 
 
+@require_api_auth
 def api_supplier_invoice_download(request, pk):
     """GET /api/supplier-invoices/<id>/download/"""
     from django.http import FileResponse
@@ -1272,6 +1360,7 @@ def api_supplier_invoice_download(request, pk):
 
 
 @csrf_exempt
+@require_api_auth
 def api_supplier_invoice_delete(request, pk):
     """DELETE /api/supplier-invoices/<id>/"""
     if request.method != "DELETE":
@@ -1286,6 +1375,7 @@ def api_supplier_invoice_delete(request, pk):
 
 
 @csrf_exempt
+@require_api_auth
 def api_supplier_invoice_parse(request):
     """
     POST /api/supplier-invoices/parse-invoice/
@@ -1456,6 +1546,7 @@ def serialize_vendor_payment(p: VendorPayment) -> dict:
     }
 
 
+@require_api_auth
 def api_accounting_ledger(request):
     """
     GET /api/accounting/
@@ -1621,6 +1712,7 @@ def api_accounting_ledger(request):
 
 
 @csrf_exempt
+@require_api_auth
 def api_payments_list_create(request):
     """
     GET /api/payments/
@@ -1644,14 +1736,18 @@ def api_payments_list_create(request):
         if not po_id:
             return JsonResponse({"success": False, "error": "Purchase Order ID is required"}, status=400)
 
-        po = get_object_or_404(PurchaseOrder, pk=po_id)
-        amt_paid = float(data.get("amount_paid", 0.0))
+        try:
+            po_id_int = int(po_id)
+        except (ValueError, TypeError):
+            return JsonResponse({"success": False, "error": "Invalid Purchase Order ID"}, status=400)
+
+        po = get_object_or_404(PurchaseOrder, pk=po_id_int)
+        try:
+            amt_paid = float(data.get("amount_paid") or 0.0)
+        except (ValueError, TypeError):
+            return JsonResponse({"success": False, "error": "Invalid payment amount"}, status=400)
         if amt_paid <= 0:
             return JsonResponse({"success": False, "error": "Payment amount must be greater than 0"}, status=400)
-
-        last = VendorPayment.objects.order_by("-id").first()
-        next_num = (last.id + 1) if last else 1
-        pay_num = f"PAY-2026-{next_num:03d}"
 
         inv_obj = None
         inv_id = data.get("supplier_invoice_id")
@@ -1660,31 +1756,43 @@ def api_payments_list_create(request):
         elif po.invoices.exists():
             inv_obj = po.invoices.first()
 
-        import datetime
-        p_date = data.get("payment_date") or datetime.date.today().isoformat()
+        p_date = str(data.get("payment_date") or datetime.date.today().isoformat())[:10]
+        try:
+            datetime.date.fromisoformat(p_date)
+        except ValueError:
+            return JsonResponse({"success": False, "error": "Payment date must be YYYY-MM-DD."}, status=400)
         p_type = data.get("payment_type") or "Full"
 
-        with transaction.atomic():
-            payment = VendorPayment.objects.create(
-                payment_number=pay_num,
-                purchase_order=po,
-                supplier_invoice=inv_obj,
-                vendor_name=po.vendor_name,
-                payment_date=p_date,
-                amount_paid=Decimal(str(round(amt_paid, 2))),
-                payment_type=p_type,
-                payment_method=data.get("payment_method") or "Bank Wire",
-                reference_number=(data.get("reference_number") or "").strip(),
-                notes=(data.get("notes") or "").strip(),
-            )
+        payment = None
+        for _ in range(10):
+            pay_num = next_sequential_code(VendorPayment, "payment_number", "PAY-2026-", width=3)
+            try:
+                with transaction.atomic():
+                    payment = VendorPayment.objects.create(
+                        payment_number=pay_num,
+                        purchase_order=po,
+                        supplier_invoice=inv_obj,
+                        vendor_name=po.vendor_name,
+                        payment_date=p_date,
+                        amount_paid=Decimal(str(round(amt_paid, 2))),
+                        payment_type=p_type,
+                        payment_method=data.get("payment_method") or "Bank Wire",
+                        reference_number=(data.get("reference_number") or "").strip(),
+                        notes=(data.get("notes") or "").strip(),
+                    )
 
-            if inv_obj:
-                total_for_inv = sum(float(p.amount_paid) for p in inv_obj.payments.all())
-                if total_for_inv >= float(inv_obj.total_payable):
-                    inv_obj.payment_status = "Paid"
-                else:
-                    inv_obj.payment_status = "Approved"
-                inv_obj.save()
+                    if inv_obj:
+                        total_for_inv = sum(float(p.amount_paid) for p in inv_obj.payments.all())
+                        if total_for_inv >= float(inv_obj.total_payable):
+                            inv_obj.payment_status = "Paid"
+                        else:
+                            inv_obj.payment_status = "Approved"
+                        inv_obj.save()
+                break
+            except IntegrityError:
+                continue
+        if not payment:
+            return JsonResponse({"success": False, "error": "Could not allocate unique payment number."}, status=500)
 
         return JsonResponse({
             "success": True,
@@ -1696,6 +1804,7 @@ def api_payments_list_create(request):
 
 
 @csrf_exempt
+@require_api_auth
 def api_payment_delete(request, pk):
     """DELETE /api/payments/<id>/"""
     if request.method != "DELETE":

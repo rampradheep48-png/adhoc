@@ -161,7 +161,6 @@
   // ---------------------------------------------------------------------------
   const ALL_TABS = [
     { id: "dashboard", label: "Dashboard & Reports", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT", "STORE_USER", "FINANCE", "LEGAL"] },
-    { id: "flowchart", label: "BPM Flowchart", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT", "STORE_USER", "FINANCE", "LEGAL"] },
     { id: "requisitions", label: "Purchase Requisitions", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT"] },
     { id: "hod", label: "HOD PR Approval", roles: ["ADMIN", "HOD"] },
     { id: "head", label: "Procurement Team & Assign", roles: ["ADMIN", "PROCUREMENT_HEAD"] },

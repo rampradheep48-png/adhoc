@@ -93,28 +93,24 @@
         <button type="button" class="nav-link-btn active" id="navEmployeesBtn" data-target="employees">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           <span>Employee Master</span>
-          <span class="nav-link-badge" id="sidebarEmpBadge">0</span>
         </button>
 
         <!-- 2. Purchase (PO) Navigation -->
         <button type="button" class="nav-link-btn" id="navPoBtn" data-target="po">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
           <span>Purchase</span>
-          <span class="nav-link-badge" id="sidebarPoBadge">0</span>
         </button>
 
         <!-- 3. Accounting Navigation -->
         <button type="button" class="nav-link-btn" id="navAccountingBtn" data-target="accounting">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="9" y1="7" x2="15" y2="7"/><line x1="9" y1="11" x2="15" y2="11"/></svg>
           <span>Accounting</span>
-          <span class="nav-link-badge" id="sidebarAccountingBadge">0</span>
         </button>
 
         <!-- 4. Procurement Management Navigation (13-Step Workflow - Admin Only) -->
         <button type="button" class="nav-link-btn" id="navProcurementBtn" data-target="procurement">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
           <span>Procurement</span>
-          <span class="nav-link-badge" id="sidebarProcBadge">0</span>
         </button>
       </nav>
 
@@ -133,11 +129,6 @@
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
             <span>Sign Out</span>
           </button>
-        </div>
-
-        <div class="api-status-pill" id="apiStatusPill" style="justify-content:center;font-size:11px" title="Click to ping backend API">
-          <span class="api-dot" id="apiDot"></span>
-          <span id="apiStatusText">API Connected</span>
         </div>
       </div>
     </aside>
@@ -206,23 +197,14 @@
               <div class="stat-desc">Active Departments</div>
             </div>
           </div>
-          <div class="stat-card">
-            <div class="stat-icon" style="background:#dcfce7;color:#15803d">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-            </div>
-            <div>
-              <div class="stat-val">5 Fields</div>
-              <div class="stat-desc">ID &bull; Name &bull; Email &bull; Dept &bull; Title</div>
-            </div>
-          </div>
         </div>
 
-        <!-- 5-BASIC FIELDS EMPLOYEE MASTER ENTRY FORM -->
+        <!-- EMPLOYEE MASTER ENTRY FORM -->
         <section class="form-card" id="empFormCard">
           <div class="form-card-header">
             <div class="form-card-title">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-              <span id="empFormTitle">Employee Master &mdash; 5 Basic Fields Entry</span>
+              <span id="empFormTitle">Employee Master</span>
             </div>
             <div id="empEditingBadge" style="display:none">
               <span style="font-size:12px;font-weight:700;background:#fef3c7;color:#b45309;padding:4px 10px;border-radius:20px" id="empEditingText">
@@ -238,7 +220,6 @@
               <!-- 1. Employee ID -->
               <div class="form-group">
                 <label class="form-label" for="fEmpId">
-                  <span class="field-badge">1</span>
                   <span>Employee ID</span>
                 </label>
                 <input type="text" id="fEmpId" class="input-control" placeholder="e.g. EMP-1006" required>
@@ -247,7 +228,6 @@
               <!-- 2. Full Name -->
               <div class="form-group">
                 <label class="form-label" for="fEmpName">
-                  <span class="field-badge">2</span>
                   <span>Full Name</span>
                 </label>
                 <input type="text" id="fEmpName" class="input-control" placeholder="e.g. Sarah Connor" required>
@@ -256,7 +236,6 @@
               <!-- 3. Email Address -->
               <div class="form-group">
                 <label class="form-label" for="fEmpEmail">
-                  <span class="field-badge">3</span>
                   <span>Email Address</span>
                 </label>
                 <input type="email" id="fEmpEmail" class="input-control" placeholder="name@company.com" required>
@@ -265,7 +244,6 @@
               <!-- 4. Department -->
               <div class="form-group">
                 <label class="form-label" for="fEmpDept">
-                  <span class="field-badge">4</span>
                   <span>Department</span>
                 </label>
                 <select id="fEmpDept" class="input-control select-control" required>
@@ -282,7 +260,6 @@
               <!-- 5. Designation -->
               <div class="form-group">
                 <label class="form-label" for="fEmpDesig">
-                  <span class="field-badge">5</span>
                   <span>Designation</span>
                 </label>
                 <input type="text" id="fEmpDesig" class="input-control" placeholder="e.g. Senior Software Architect" required>
@@ -303,7 +280,7 @@
         <div class="controls-bar">
           <div class="search-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="empSearchInput" placeholder="Search across all 5 fields (ID, name, email, department, designation)...">
+            <input type="text" id="empSearchInput" placeholder="Search...">
           </div>
 
           <select id="empDeptFilter" class="select-control">

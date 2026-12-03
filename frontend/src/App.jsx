@@ -1,0 +1,260 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { API_BASE, apiFetch, getRoleCode } from "./utils/api";
+import ToastContainer from "./components/ToastContainer";
+import LoginScreen from "./components/LoginScreen";
+import Sidebar from "./components/Sidebar";
+import TopBar from "./components/TopBar";
+import EmployeesView from "./components/EmployeesView";
+import PurchaseView from "./components/PurchaseView";
+import AccountingView from "./components/AccountingView";
+import ProcurementView, { PROCUREMENT_TABS } from "./components/ProcurementView";
+
+const HASH_MAP = {
+  employees: "employees",
+  po: "purchase-orders",
+  accounting: "accounting",
+  procurement: "procurement",
+};
+
+export default function App() {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [showLogin, setShowLogin] = useState(false);
+  const [currentView, setCurrentView] = useState("employees");
+  const [purchaseSubtab, setPurchaseSubtab] = useState("order");
+  const [vendorCatalog, setVendorCatalog] = useState([]);
+  const [toasts, setToasts] = useState([]);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [requestedProcTab, setRequestedProcTab] = useState(null);
+
+  const showToast = useCallback((message, type = "success") => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev, { id, message, type, closing: false }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, closing: true } : t)));
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 300);
+    }, 3500);
+  }, []);
+
+  const loadNotifications = useCallback(async (userOverride) => {
+    const user = userOverride || currentUser;
+    const role = getRoleCode(user);
+    if (!user || role === "ADMIN_LITE" || role === "ANONYMOUS") return;
+    try {
+      const data = await apiFetch("/api/procurement/notifications/");
+      setNotifications(data.notifications || []);
+      setUnreadCount(data.unread_count || 0);
+    } catch (e) {
+      // ignore background notification errors
+    }
+  }, [currentUser]);
+
+  const switchView = useCallback(
+    (target, userOverride = null) => {
+      const u = userOverride || currentUser;
+      const rCode = getRoleCode(u);
+      if (target === "procurement" && (rCode === "ADMIN_LITE" || u?.role === "admin_lite")) {
+        showToast(
+          "Access Denied: Full Procurement Management is blocked for Admin Lite accounts. Admin Lite only accesses Employee Master, Purchase, and Accounting.",
+          "error"
+        );
+        setCurrentView("employees");
+        window.location.hash = "employees";
+        return;
+      }
+      setCurrentView(target);
+      if (HASH_MAP[target]) {
+        window.location.hash = HASH_MAP[target];
+      }
+    },
+    [currentUser, showToast]
+  );
+
+  const handleAuthenticatedUser = useCallback(
+    (user) => {
+      setCurrentUser(user);
+      setShowLogin(false);
+      const rCode = getRoleCode(user);
+      const hash = window.location.hash;
+      if (hash === "#procurement" && rCode !== "ADMIN_LITE") {
+        switchView("procurement", user);
+      } else if (hash === "#accounting") {
+        switchView("accounting", user);
+      } else if (hash === "#purchase-orders") {
+        switchView("po", user);
+      } else if (rCode !== "ADMIN" && rCode !== "ADMIN_LITE") {
+        switchView("procurement", user);
+      } else {
+        switchView("employees", user);
+      }
+      loadNotifications(user);
+    },
+    [switchView, loadNotifications]
+  );
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", "light");
+    try {
+      localStorage.removeItem("adhoc-theme");
+    } catch (e) {}
+
+    Promise.all([
+      fetch(`${API_BASE}/api/vendors/`).then((r) => (r.ok ? r.json() : null)),
+      fetch(`${API_BASE}/api/product-categories/`).then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([vData]) => {
+        if (vData?.vendors) setVendorCatalog(vData.vendors);
+      })
+      .catch((err) => console.error("Vendor/Categories fetch error:", err));
+
+    fetch(`${API_BASE}/api/auth/user/`, { method: "GET", credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) {
+          setShowLogin(true);
+          return;
+        }
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          handleAuthenticatedUser(data.user);
+        } else {
+          setShowLogin(true);
+        }
+      })
+      .catch((err) => {
+        console.error("Auth check failed:", err);
+        setShowLogin(true);
+      });
+  }, [handleAuthenticatedUser]);
+
+  async function handleLogout() {
+    try {
+      await fetch(`${API_BASE}/api/auth/logout/`, {
+        method: "POST",
+        credentials: "include",
+      });
+      showToast("Signed out successfully.", "info");
+    } catch (err) {
+      console.warn("Logout error:", err);
+    }
+    setCurrentUser(null);
+    setShowLogin(true);
+  }
+
+  async function handleMarkAllRead() {
+    try {
+      await apiFetch("/api/procurement/notifications/mark-read/", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      loadNotifications();
+    } catch (e) {}
+  }
+
+  async function handleNotificationClick(n) {
+    const alias = {
+      officer: "rfq",
+      hod_pr: "hod",
+      proc_approval: "procapproval",
+      final_hod: "finalhod",
+    };
+    const scr = alias[n.target_screen] || n.target_screen;
+    try {
+      await apiFetch("/api/procurement/notifications/mark-read/", {
+        method: "POST",
+        body: JSON.stringify({ notification_id: n.id }),
+      });
+    } catch (e) {}
+    const rCode = getRoleCode(currentUser);
+    const allowed = PROCUREMENT_TABS.some(
+      (t) => t.id === scr && t.roles.includes(rCode)
+    );
+    if (allowed) setRequestedProcTab(scr);
+    switchView("procurement");
+    loadNotifications();
+  }
+
+  const pageTitle = (() => {
+    if (currentView === "employees") return "Employee Master Screen";
+    if (currentView === "accounting") return "Accounting — 3-Way Reconciliation & Company Payments";
+    if (currentView === "procurement") return "Enterprise Procurement Management — 14-Stage Workflow";
+    if (currentView === "po") {
+      if (purchaseSubtab === "goods-received") return "Purchase — Goods Received (GRN)";
+      if (purchaseSubtab === "supplier-invoice") return "Purchase — Supplier Invoice Entry";
+      return "Purchase — Order Management";
+    }
+    return "Employee Master Screen";
+  })();
+
+  return (
+    <>
+      <LoginScreen
+        visible={showLogin}
+        onLoginSuccess={handleAuthenticatedUser}
+        showToast={showToast}
+      />
+
+      <div className="app-layout" id="appShell">
+        <Sidebar
+          currentView={currentView}
+          onSwitchView={(target) => switchView(target)}
+          currentUser={currentUser}
+          onLogout={handleLogout}
+          showToast={showToast}
+        />
+
+        <div className="main-wrapper">
+          <TopBar
+            pageTitle={pageTitle}
+            currentUser={currentUser}
+            notifications={notifications}
+            unreadCount={unreadCount}
+            onMarkAllRead={handleMarkAllRead}
+            onNotificationClick={handleNotificationClick}
+            onRefreshNotifs={() => loadNotifications()}
+            onRefreshPage={() => {
+              setRefreshTrigger((n) => n + 1);
+              showToast("Data refreshed from API", "info");
+            }}
+          />
+
+          <EmployeesView
+            active={currentView === "employees"}
+            refreshTrigger={refreshTrigger}
+            showToast={showToast}
+          />
+
+          <PurchaseView
+            active={currentView === "po"}
+            subtab={purchaseSubtab}
+            onSubtabChange={setPurchaseSubtab}
+            vendorCatalog={vendorCatalog}
+            refreshTrigger={refreshTrigger}
+            showToast={showToast}
+          />
+
+          <AccountingView
+            active={currentView === "accounting"}
+            refreshTrigger={refreshTrigger}
+            showToast={showToast}
+          />
+
+          <ProcurementView
+            active={currentView === "procurement"}
+            currentUser={currentUser}
+            requestedTab={requestedProcTab}
+            onClearRequestedTab={() => setRequestedProcTab(null)}
+            refreshTrigger={refreshTrigger}
+            onRefreshNotifs={() => loadNotifications()}
+            showToast={showToast}
+          />
+        </div>
+      </div>
+
+      <ToastContainer toasts={toasts} />
+    </>
+  );
+}

@@ -13,6 +13,7 @@ urlpatterns = [
     path("purchase-orders/", views.serve_frontend_index, name="frontend_purchase_orders"),
     path("accounting/", views.serve_frontend_index, name="frontend_accounting"),
     path("procurement/", views.serve_frontend_index, name="frontend_procurement"),
+    path("assets/<path:asset_path>", views.serve_frontend_asset, name="frontend_asset"),
     path("style.css", views.serve_frontend_style, name="frontend_style"),
     path("app.js", views.serve_frontend_script, name="frontend_script"),
     path("procurement.js", views.serve_frontend_procurement_script, name="frontend_procurement_script"),

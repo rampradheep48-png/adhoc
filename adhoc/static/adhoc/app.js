@@ -208,7 +208,7 @@ function switchView(target) {
       viewProcurement.style.display = "none";
     }
     if (navProcurementBtn) navProcurementBtn.classList.remove("active");
-    pageTitleText.textContent = "Employee Master Screen (5 Fields)";
+    pageTitleText.textContent = "Employee Master Screen";
     window.location.hash = "employees";
     loadEmployees();
   } else if (target === "po") {
@@ -701,7 +701,7 @@ window.deleteEmployee = async function (id, empId, name) {
 function resetEmpForm() {
   editingEmpId = null;
   employeeForm.reset();
-  empFormTitle.innerHTML = "Employee Master &mdash; 5 Basic Fields Entry";
+  empFormTitle.innerHTML = "Employee Master";
   saveEmpBtnText.textContent = "Save Employee Record";
   empEditingBadge.style.display = "none";
   suggestNextEmpId();

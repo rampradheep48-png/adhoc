@@ -1,3 +1,4 @@
+import mimetypes
 import time
 from pathlib import Path
 from django.conf import settings
@@ -15,11 +16,14 @@ from .forms import LoginForm, RegisterForm, EmployeeForm
 
 def serve_frontend_index(request):
     """
-    Serves the modern decoupled Frontend (Sidebar, Employee Master, Purchase)
+    Serves the React Frontend (built in frontend/dist/)
     directly on port 8000 so the user gets the complete modern application
     whether they visit port 8000 or port 3000!
     """
     candidates = [
+        settings.BASE_DIR.parent / "frontend" / "dist" / "index.html",
+        settings.BASE_DIR / "frontend" / "dist" / "index.html",
+        Path("frontend/dist/index.html").resolve(),
         settings.BASE_DIR.parent / "frontend" / "index.html",
         settings.BASE_DIR / "frontend" / "index.html",
         Path("frontend/index.html").resolve(),
@@ -29,6 +33,32 @@ def serve_frontend_index(request):
             with open(p, "r", encoding="utf-8") as f:
                 return HttpResponse(f.read(), content_type="text/html")
     return redirect("adhoc:employee_master")
+
+
+def serve_frontend_asset(request, asset_path):
+    """Serves built React/Vite static assets from frontend/dist/assets/."""
+    base_candidates = [
+        settings.BASE_DIR.parent / "frontend" / "dist" / "assets",
+        settings.BASE_DIR / "frontend" / "dist" / "assets",
+        Path("frontend/dist/assets").resolve(),
+    ]
+    for base in base_candidates:
+        if not base.exists():
+            continue
+        target = (base / asset_path).resolve()
+        try:
+            target.relative_to(base.resolve())
+        except ValueError:
+            continue
+        if target.is_file():
+            ctype, _ = mimetypes.guess_type(str(target))
+            if target.suffix == ".js":
+                ctype = "application/javascript"
+            elif target.suffix == ".css":
+                ctype = "text/css"
+            with open(target, "rb") as f:
+                return HttpResponse(f.read(), content_type=ctype or "application/octet-stream")
+    raise Http404("Asset not found")
 
 
 def serve_frontend_style(request):

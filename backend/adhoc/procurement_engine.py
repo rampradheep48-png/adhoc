@@ -7,7 +7,7 @@ All currency formatted strictly in Indian Rupees (INR).
 
 import datetime
 from decimal import Decimal
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.contrib.auth.models import User
 from django.utils import timezone
 
@@ -132,6 +132,21 @@ def format_inr(val) -> str:
     return f"{sign}₹{formatted_whole}.{dec_str}"
 
 
+def next_sequential_code(model_cls, field_name: str, prefix: str, width: int = 4) -> str:
+    """Return the next unused sequential code starting with `prefix`."""
+    existing = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).values_list(field_name, flat=True)
+    max_num = 0
+    plen = len(prefix)
+    for val in existing:
+        tail = str(val)[plen:]
+        if tail.isdigit():
+            max_num = max(max_num, int(tail))
+    candidate = max(max_num + 1, model_cls.objects.count() + 1)
+    while model_cls.objects.filter(**{field_name: f"{prefix}{candidate:0{width}d}"}).exists():
+        candidate += 1
+    return f"{prefix}{candidate:0{width}d}"
+
+
 def get_step_meta(step_number: int) -> dict:
     for m in WORKFLOW_STEPS_META:
         if m["step"] == step_number:
@@ -238,10 +253,10 @@ def confirm_grn_and_update_stock(grn_id: int, actor_user) -> ProcurementGRN:
                 unit_cost = (po.subtotal_amount / Decimal(str(grn.ordered_quantity))).quantize(Decimal("0.01"))
 
             code_slug = "STK-" + "".join(ch for ch in gi.item_name.upper() if ch.isalnum())[:12]
-            stock_item = StockItem.objects.filter(item_name=gi.item_name).first()
+            stock_item = StockItem.objects.select_for_update().filter(item_name=gi.item_name).first()
             if not stock_item:
                 if StockItem.objects.filter(item_code=code_slug).exists():
-                    code_slug = f"{code_slug}-{StockItem.objects.count() + 1}"
+                    code_slug = next_sequential_code(StockItem, "item_code", f"{code_slug}-", width=3)
                 stock_item = StockItem.objects.create(
                     item_code=code_slug,
                     item_name=gi.item_name,
@@ -257,28 +272,35 @@ def confirm_grn_and_update_stock(grn_id: int, actor_user) -> ProcurementGRN:
             stock_item.warehouse_location = grn.warehouse_location or stock_item.warehouse_location
             stock_item.save()
 
-            txn_num = f"TXN-{timezone.now().strftime('%Y%m%d')}-{StockTransaction.objects.count() + 1:05d}"
-            StockTransaction.objects.create(
-                transaction_number=txn_num,
-                stock_item=stock_item,
-                procurement_grn=grn,
-                procurement_po=po,
-                requisition=req,
-                transaction_type="IN_GR",
-                quantity_change=acc,
-                balance_after=stock_item.available_quantity,
-                batch_number=gi.batch_number or grn.batch_number,
-                performed_by=actor_user,
-                remarks=f"Accepted against GRN {grn.grn_number} / PO {po.po_number}",
-            )
+            txn_prefix = f"TXN-{timezone.now().strftime('%Y%m%d')}-"
+            for _ in range(10):
+                txn_num = next_sequential_code(StockTransaction, "transaction_number", txn_prefix, width=5)
+                try:
+                    with transaction.atomic():
+                        StockTransaction.objects.create(
+                            transaction_number=txn_num,
+                            stock_item=stock_item,
+                            procurement_grn=grn,
+                            procurement_po=po,
+                            requisition=req,
+                            transaction_type="IN_GR",
+                            quantity_change=acc,
+                            balance_after=stock_item.available_quantity,
+                            batch_number=gi.batch_number or grn.batch_number,
+                            performed_by=actor_user,
+                            remarks=f"Accepted against GRN {grn.grn_number} / PO {po.po_number}",
+                        )
+                    break
+                except IntegrityError:
+                    continue
     elif int(grn.accepted_quantity or 0) > 0:
         acc = int(grn.accepted_quantity)
         item_name = req.title
-        stock_item = StockItem.objects.filter(item_name=item_name).first()
+        stock_item = StockItem.objects.select_for_update().filter(item_name=item_name).first()
         if not stock_item:
             code_slug = f"STK-{req.id:04d}"
             if StockItem.objects.filter(item_code=code_slug).exists():
-                code_slug = f"{code_slug}-{StockItem.objects.count() + 1}"
+                code_slug = next_sequential_code(StockItem, "item_code", f"{code_slug}-", width=3)
             stock_item = StockItem.objects.create(
                 item_code=code_slug,
                 item_name=item_name,
@@ -290,20 +312,27 @@ def confirm_grn_and_update_stock(grn_id: int, actor_user) -> ProcurementGRN:
             )
         stock_item.available_quantity += acc
         stock_item.save()
-        txn_num = f"TXN-{timezone.now().strftime('%Y%m%d')}-{StockTransaction.objects.count() + 1:05d}"
-        StockTransaction.objects.create(
-            transaction_number=txn_num,
-            stock_item=stock_item,
-            procurement_grn=grn,
-            procurement_po=po,
-            requisition=req,
-            transaction_type="IN_GR",
-            quantity_change=acc,
-            balance_after=stock_item.available_quantity,
-            batch_number=grn.batch_number,
-            performed_by=actor_user,
-            remarks=f"Accepted against GRN {grn.grn_number} / PO {po.po_number}",
-        )
+        txn_prefix = f"TXN-{timezone.now().strftime('%Y%m%d')}-"
+        for _ in range(10):
+            txn_num = next_sequential_code(StockTransaction, "transaction_number", txn_prefix, width=5)
+            try:
+                with transaction.atomic():
+                    StockTransaction.objects.create(
+                        transaction_number=txn_num,
+                        stock_item=stock_item,
+                        procurement_grn=grn,
+                        procurement_po=po,
+                        requisition=req,
+                        transaction_type="IN_GR",
+                        quantity_change=acc,
+                        balance_after=stock_item.available_quantity,
+                        batch_number=grn.batch_number,
+                        performed_by=actor_user,
+                        remarks=f"Accepted against GRN {grn.grn_number} / PO {po.po_number}",
+                    )
+                break
+            except IntegrityError:
+                continue
 
     # Check partial vs full PO fulfillment across all confirmed GRNs
     total_po_ordered = sum(pi.quantity for pi in po.po_items.all()) or grn.ordered_quantity or 1
@@ -439,10 +468,8 @@ def perform_three_way_match(invoice_id: int, actor_user) -> ProcurementInvoice:
 # -----------------------------------------------------------------------------
 # BACKWARD-COMPATIBLE STEP EXECUTORS (for legacy API callers)
 # -----------------------------------------------------------------------------
-@transaction.atomic
 def execute_step_1_create_requisition(data: dict, user) -> PurchaseRequisition:
-    count = PurchaseRequisition.objects.count() + 1
-    req_id = data.get("requisition_id") or f"PR-2026-{count:04d}"
+    explicit_id = data.get("requisition_id")
     items_list = data.get("items") or []
     total_cost = Decimal(str(data.get("estimated_total_cost") or 0))
     if items_list and total_cost == 0:
@@ -450,36 +477,50 @@ def execute_step_1_create_requisition(data: dict, user) -> PurchaseRequisition:
             q = int(it.get("quantity", 1))
             up = Decimal(str(it.get("estimated_unit_price", 0)))
             total_cost += q * up
-    req = PurchaseRequisition.objects.create(
-        requisition_id=req_id,
-        title=data.get("title", "Procurement Requisition"),
-        requester_name=data.get("requester_name") or (user.get_full_name() or user.username if user else "Requester"),
-        requester_user=user if (user and getattr(user, "is_authenticated", False)) else None,
-        department=data.get("department", "Engineering"),
-        cost_centre=data.get("cost_centre", "CC-ENG-101"),
-        requisition_date=data.get("requisition_date") or datetime.date.today(),
-        reason_for_purchase=data.get("reason_for_purchase", data.get("business_justification", "")),
-        business_justification=data.get("business_justification", ""),
-        required_delivery_date=data.get("required_delivery_date") or (datetime.date.today() + datetime.timedelta(days=21)),
-        estimated_total_cost=total_cost,
-        specification_notes=data.get("specification_notes", ""),
-        urgency=data.get("urgency", "Standard"),
-        status="Draft" if data.get("save_as_draft") else "Pending HOD Approval",
-        current_step=1 if data.get("save_as_draft") else 2,
-    )
-    for it in items_list:
-        q = int(it.get("quantity", 1))
-        up = Decimal(str(it.get("estimated_unit_price", 0)))
-        RequisitionItem.objects.create(
-            requisition=req,
-            item_name=it.get("item_name", req.title),
-            category=it.get("category", "Hardware"),
-            quantity=q,
-            unit_measure=it.get("unit_measure", "Units"),
-            estimated_unit_price=up,
-            estimated_total=q * up,
-            specifications=it.get("specifications", ""),
-        )
+
+    req = None
+    last_err = None
+    for _ in range(12):
+        req_id = explicit_id or next_sequential_code(PurchaseRequisition, "requisition_id", "PR-2026-", width=4)
+        try:
+            with transaction.atomic():
+                req = PurchaseRequisition.objects.create(
+                    requisition_id=req_id,
+                    title=data.get("title", "Procurement Requisition"),
+                    requester_name=data.get("requester_name") or (user.get_full_name() or user.username if user else "Requester"),
+                    requester_user=user if (user and getattr(user, "is_authenticated", False)) else None,
+                    department=data.get("department", "Engineering"),
+                    cost_centre=data.get("cost_centre", "CC-ENG-101"),
+                    requisition_date=data.get("requisition_date") or datetime.date.today(),
+                    reason_for_purchase=data.get("reason_for_purchase", data.get("business_justification", "")),
+                    business_justification=data.get("business_justification", ""),
+                    required_delivery_date=data.get("required_delivery_date") or (datetime.date.today() + datetime.timedelta(days=21)),
+                    estimated_total_cost=total_cost,
+                    specification_notes=data.get("specification_notes", ""),
+                    urgency=data.get("urgency", "Standard"),
+                    status="Draft" if data.get("save_as_draft") else "Pending HOD Approval",
+                    current_step=1 if data.get("save_as_draft") else 2,
+                )
+                for it in items_list:
+                    q = int(it.get("quantity", 1))
+                    up = Decimal(str(it.get("estimated_unit_price", 0)))
+                    RequisitionItem.objects.create(
+                        requisition=req,
+                        item_name=it.get("item_name", req.title),
+                        category=it.get("category", "Hardware"),
+                        quantity=q,
+                        unit_measure=it.get("unit_measure", "Units"),
+                        estimated_unit_price=up,
+                        estimated_total=q * up,
+                        specifications=it.get("specifications", ""),
+                    )
+            break
+        except IntegrityError as exc:
+            last_err = exc
+            if explicit_id:
+                raise
+    if req is None:
+        raise last_err or RuntimeError("Failed to generate unique Purchase Requisition ID")
     return req
 
 

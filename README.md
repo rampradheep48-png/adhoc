@@ -46,9 +46,9 @@ An enterprise-grade Django 6 + PostgreSQL + Vanilla JavaScript application combi
 | Store / GR User | `store` | `store123` |
 
 ## Render Deployment
-The root `render.yaml` defines a free Render web service and a free PostgreSQL database. In the Render Dashboard, create a Blueprint from this repository and select the `render.yaml` Blueprint file. The deployment installs Gunicorn, collects static files, runs database migrations, and generates a Django `SECRET_KEY`.
+The root `render.yaml` defines a free Render web service. Set `DATABASE_URL` in the Render Dashboard to the connection string for a PostgreSQL database; the value is intentionally not stored in the Blueprint. The backend is configured to use Neon Free, which is a permanent free plan rather than a 30-day trial. Neon Free currently includes 1 GB of storage per project and scales compute to zero after inactivity, so the first connection after idle may be delayed.
 
-**Free-tier limitations:** the PostgreSQL database expires 30 days after creation, and the web service can spin down when idle. Uploaded invoice and quotation files use the web service's temporary filesystem and can be lost on restarts or redeploys. Do not use this configuration for data that must be retained; upgrade the database and configure persistent file storage for production.
+The deployment installs Gunicorn, collects static files, runs database migrations, and generates a Django `SECRET_KEY`. Render's free web service can spin down when idle. Uploaded invoice and quotation files use the web service's temporary filesystem and can be lost on restarts or redeploys; use persistent object storage if those files must be retained.
 
 ## Local Setup & Run Instructions
 1. Ensure PostgreSQL is running with database `adhoc_db` configured via `.env` or environment variables (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`).

@@ -25,7 +25,9 @@ SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-adhoc-software-dev-ke
 
 DEBUG = os.environ.get('DEBUG', 'False' if IS_HOSTED else 'True').lower() in ('1', 'true', 'yes')
 
-ALLOWED_HOSTS = ['*', '.vercel.app', '127.0.0.1', 'localhost']
+ALLOWED_HOSTS = ['*', '.vercel.app', '.onrender.com', '127.0.0.1', 'localhost']
+if os.environ.get('RENDER_EXTERNAL_HOSTNAME'):
+    ALLOWED_HOSTS.append(os.environ['RENDER_EXTERNAL_HOSTNAME'].strip())
 if os.environ.get('ALLOWED_HOSTS'):
     ALLOWED_HOSTS.extend([h.strip() for h in os.environ['ALLOWED_HOSTS'].split(',') if h.strip()])
 
@@ -77,9 +79,14 @@ CSRF_TRUSTED_ORIGINS = [
     'http://localhost:5000',
     'http://127.0.0.1:5000',
     'https://*.vercel.app',
+    'https://*.onrender.com',
+    'https://adhoc-rampradheep48-7637.vercel.app',
+    'https://adhoc-backend-teg2.onrender.com',
 ]
 if os.environ.get('VERCEL_URL'):
     CSRF_TRUSTED_ORIGINS.append(f"https://{os.environ['VERCEL_URL']}")
+if os.environ.get('RENDER_EXTERNAL_HOSTNAME'):
+    CSRF_TRUSTED_ORIGINS.append(f"https://{os.environ['RENDER_EXTERNAL_HOSTNAME']}")
 if os.environ.get('CSRF_TRUSTED_ORIGINS'):
     CSRF_TRUSTED_ORIGINS.extend([u.strip() for u in os.environ['CSRF_TRUSTED_ORIGINS'].split(',') if u.strip()])
 
@@ -224,7 +231,12 @@ else:
 
     postgres_is_live = False
     if not IS_HOSTED and not mysql_is_live:
-        postgres_is_live = check_postgres('localhost', '5432', 'adhoc_db', 'postgres', 'postgres')
+        pg_host = DB_HOST if DB_ENGINE in ('postgres', 'postgresql') else 'localhost'
+        pg_port = DB_PORT if DB_ENGINE in ('postgres', 'postgresql') else '5432'
+        pg_name = DB_NAME if DB_ENGINE in ('postgres', 'postgresql') else 'adhoc_db'
+        pg_user = DB_USER if DB_ENGINE in ('postgres', 'postgresql') else 'postgres'
+        pg_pass = DB_PASSWORD if (DB_ENGINE in ('postgres', 'postgresql') and DB_PASSWORD) else 'postgres'
+        postgres_is_live = check_postgres(pg_host, pg_port, pg_name, pg_user, pg_pass)
 
     if mysql_is_live:
         print(f"[Database] Connected to MySQL: {DB_USER}@{DB_HOST}:{DB_PORT}/{DB_NAME}")
@@ -243,15 +255,16 @@ else:
             }
         }
     elif postgres_is_live:
-        print(f"[Database] Connected to PostgreSQL: postgres@localhost:5432/adhoc_db")
+        print(f"[Database] Connected to PostgreSQL: {pg_user}@{pg_host}:{pg_port}/{pg_name}")
         DATABASES = {
             'default': {
                 'ENGINE': 'django.db.backends.postgresql',
-                'NAME': 'adhoc_db',
-                'USER': 'postgres',
-                'PASSWORD': 'postgres',
-                'HOST': 'localhost',
-                'PORT': '5432',
+                'NAME': pg_name,
+                'USER': pg_user,
+                'PASSWORD': pg_pass,
+                'HOST': pg_host,
+                'PORT': pg_port,
+                'CONN_MAX_AGE': 60,
             }
         }
     else:
