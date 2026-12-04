@@ -655,6 +655,23 @@ def serialize_proc_invoice(inv: ProcurementInvoice) -> dict:
 
 def serialize_requisition_summary(req: PurchaseRequisition) -> dict:
     step_num = STATUS_TO_STEP.get(req.status, req.current_step or 1)
+    items_serialized = [
+        {
+            "id": it.id,
+            "item_name": it.item_name,
+            "product_name": it.item_name,
+            "category": it.category,
+            "quantity": it.quantity,
+            "unit_measure": it.unit_measure,
+            "estimated_unit_price": float(it.estimated_unit_price),
+            "estimated_unit_price_formatted": format_inr(it.estimated_unit_price),
+            "estimated_total": float(it.estimated_total),
+            "estimated_subtotal": float(it.estimated_total),
+            "estimated_total_formatted": format_inr(it.estimated_total),
+            "specifications": it.specifications,
+        }
+        for it in req.items.all()
+    ]
     return {
         "id": req.id,
         "requisition_id": req.requisition_id,
@@ -672,7 +689,8 @@ def serialize_requisition_summary(req: PurchaseRequisition) -> dict:
         "current_step": step_num,
         "current_step_meta": get_step_meta(step_num),
         "status": req.status,
-        "items_count": req.items.count(),
+        "items_count": len(items_serialized),
+        "items": items_serialized,
         "selected_vendor": serialize_vendor(req.selected_vendor) if req.selected_vendor else None,
         "assigned_officer": (req.assigned_officer.get_full_name() or req.assigned_officer.username) if req.assigned_officer else None,
         "assigned_officer_id": req.assigned_officer_id,
@@ -948,7 +966,7 @@ def api_procurement_requisitions(request):
         except (ValueError, TypeError):
             page, page_size = 1, 20
 
-        qs = PurchaseRequisition.objects.select_related("selected_vendor", "assigned_officer", "requester_user").all().order_by("-id")
+        qs = PurchaseRequisition.objects.select_related("selected_vendor", "assigned_officer", "requester_user").prefetch_related("items").all().order_by("-id")
 
         # Role scoping
         if role == "PROCUREMENT_OFFICER":

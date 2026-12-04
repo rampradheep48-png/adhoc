@@ -209,7 +209,10 @@ export default function ProcurementView({
         {activeTab === "requisitions" && (
           <ProcRequisitionsTab
             role={role}
+            currentUser={currentUser}
             reloadNonce={reloadNonce}
+            onReloadAll={reloadAll}
+            showToast={showToast}
             onOpenNewPrModal={() => {
               setEditingPr(null);
               setPrFormModalOpen(true);
