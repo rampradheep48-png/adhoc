@@ -5,11 +5,13 @@ import LoginScreen from "./components/LoginScreen";
 import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import EmployeesView from "./components/EmployeesView";
+import DashboardView from "./components/DashboardView";
 import PurchaseView from "./components/PurchaseView";
 import AccountingView from "./components/AccountingView";
 import ProcurementView, { PROCUREMENT_TABS } from "./components/ProcurementView";
 
 const HASH_MAP = {
+  dashboard: "dashboard",
   employees: "employees",
   po: "purchase-orders",
   accounting: "accounting",
@@ -19,7 +21,7 @@ const HASH_MAP = {
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [showLogin, setShowLogin] = useState(false);
-  const [currentView, setCurrentView] = useState("employees");
+  const [currentView, setCurrentView] = useState("dashboard");
   const [purchaseSubtab, setPurchaseSubtab] = useState("order");
   const [vendorCatalog, setVendorCatalog] = useState([]);
   const [toasts, setToasts] = useState([]);
@@ -91,12 +93,12 @@ export default function App() {
         switchView("procurement", user);
       } else if (hash === "#accounting") {
         switchView("accounting", user);
+      } else if (hash === "#employees") {
+        switchView("employees", user);
       } else if (hash === "#purchase-orders" && rCode === "ADMIN_LITE") {
         switchView("po", user);
-      } else if (rCode !== "ADMIN" && rCode !== "ADMIN_LITE") {
-        switchView("procurement", user);
       } else {
-        switchView("employees", user);
+        switchView("dashboard", user);
       }
       loadNotifications(user);
     },
@@ -185,6 +187,7 @@ export default function App() {
   }
 
   const pageTitle = (() => {
+    if (currentView === "dashboard") return "Dashboard & Reports";
     if (currentView === "employees") return "Employee Master Screen";
     if (currentView === "accounting") return "Accounting — 3-Way Reconciliation & Company Payments";
     if (currentView === "procurement") return "Enterprise Procurement Management — 14-Stage Workflow";
@@ -193,7 +196,7 @@ export default function App() {
       if (purchaseSubtab === "supplier-invoice") return "Purchase — Supplier Invoice Entry";
       return "Purchase — Order Management";
     }
-    return "Employee Master Screen";
+    return "Dashboard & Reports";
   })();
 
   return (
@@ -226,6 +229,13 @@ export default function App() {
               setRefreshTrigger((n) => n + 1);
               showToast("Data refreshed from API", "info");
             }}
+          />
+
+          <DashboardView
+            active={currentView === "dashboard"}
+            currentUser={currentUser}
+            refreshTrigger={refreshTrigger}
+            onSwitchView={(target) => switchView(target)}
           />
 
           <EmployeesView
