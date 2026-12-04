@@ -73,6 +73,9 @@ export default function ProcurementView({
     }
   }, [visibleTabs, activeTab]);
 
+  const refreshNotifsRef = React.useRef(onRefreshNotifs);
+  refreshNotifsRef.current = onRefreshNotifs;
+
   const reloadAll = useCallback(async () => {
     if (role === "ADMIN_LITE" || role === "ANONYMOUS") return;
     try {
@@ -82,8 +85,8 @@ export default function ProcurementView({
       showToast(err.message, "error");
     }
     setReloadNonce((n) => n + 1);
-    if (onRefreshNotifs) onRefreshNotifs();
-  }, [role, showToast, onRefreshNotifs]);
+    if (refreshNotifsRef.current) refreshNotifsRef.current();
+  }, [role, showToast]);
 
   useEffect(() => {
     if (!active) return;

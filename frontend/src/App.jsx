@@ -255,7 +255,7 @@ export default function App() {
             requestedTab={requestedProcTab}
             onClearRequestedTab={() => setRequestedProcTab(null)}
             refreshTrigger={refreshTrigger}
-            onRefreshNotifs={() => loadNotifications()}
+            onRefreshNotifs={loadNotifications}
             showToast={showToast}
           />
         </div>
