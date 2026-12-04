@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>{{ app_name }} — 5 Basic Fields</title>
+  <title>{{ app_name }} — Employee Master</title>
   <link rel="stylesheet" href="{% static 'adhoc/employee.css' %}">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2225%22 fill=%22%232563eb%22/><text y=%2268%22 x=%2222%22 font-size=%2265%22 font-weight=%22bold%22 fill=%22white%22>A</text></svg>">
 </head>
@@ -16,7 +16,7 @@
         <div class="emp-brand-badge">A</div>
         <span>Adhoc <span style="font-weight:400;color:var(--emp-text-muted);font-size:16px">/ Employee Master</span></span>
       </a>
-      <span class="badge-5fields" style="display:inline-block">Basic 5 Fields UI</span>
+      <span class="badge-5fields" style="display:inline-block">Employee Master</span>
     </div>
 
     <div class="emp-nav-right">
@@ -54,23 +54,23 @@
         Employee Master
       </h1>
       <p style="font-size:14px;color:var(--emp-text-sub)">
-        Centralized workforce directory management configured with the standard 5 basic fields.
+        Centralized workforce directory management.
       </p>
     </div>
 
-    <!-- PROMINENT 5-FIELD MASTER ENTRY FORM (ALWAYS VISIBLE) -->
+    <!-- EMPLOYEE MASTER ENTRY FORM (ALWAYS VISIBLE) -->
     <section class="form-card" style="display:block;margin-bottom:28px">
       <div class="form-card-header">
         <div class="form-card-title">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-          <span>{% if edit_pk %}Edit Employee Record{% else %}Employee Master &mdash; 5 Basic Fields Entry{% endif %}</span>
+          <span>{% if edit_pk %}Edit Employee Record{% else %}Employee Master{% endif %}</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           {% if edit_pk %}
             <span class="badge-5fields" style="background:#fef3c7;color:#b45309">Editing #{{ form.instance.emp_id }}</span>
             <a href="{% url 'adhoc:employee_master' %}" class="btn-secondary" style="padding:4px 10px;font-size:12px">Cancel Edit</a>
           {% else %}
-            <span class="badge-5fields">5 Required Fields</span>
+            <span class="badge-5fields">Employee Details</span>
           {% endif %}
         </div>
       </div>
@@ -130,17 +130,6 @@
             {% endif %}
           </div>
 
-          <!-- FIELD 5: Designation -->
-          <div class="form-field">
-            <label class="field-label" for="emp_desig_input">
-              <span class="field-num-pill">5</span>
-              <span>Designation</span>
-            </label>
-            {{ form.designation }}
-            {% if form.designation.errors %}
-              <span style="color:var(--emp-danger);font-size:12px">{{ form.designation.errors.0 }}</span>
-            {% endif %}
-          </div>
         </div>
 
         <div class="form-actions">
@@ -162,7 +151,7 @@
             type="text" 
             name="q" 
             value="{{ search_query }}" 
-            placeholder="Search across all 5 fields (ID, name, email, department, designation)..."
+            placeholder="Search by employee ID, name, email, or department..."
           >
         </div>
 
@@ -189,7 +178,7 @@
       </div>
     </section>
 
-    <!-- EMPLOYEE 5-FIELDS MASTER TABLE -->
+    <!-- EMPLOYEE MASTER TABLE -->
     <section class="table-card">
       <table class="emp-table">
         <thead>
@@ -198,7 +187,6 @@
             <th>2. Full Name</th>
             <th>3. Email Address</th>
             <th>4. Department</th>
-            <th>5. Designation</th>
             <th style="text-align:right">Actions</th>
           </tr>
         </thead>
@@ -225,12 +213,9 @@
                     {{ emp.department }}
                   </span>
                 </td>
-                <td>
-                  <span style="font-weight:500;color:var(--emp-text-main)">{{ emp.designation }}</span>
-                </td>
                 <td style="text-align:right">
                   <div class="actions-cell" style="justify-content:flex-end">
-                    <a href="{% url 'adhoc:employee_master' %}?edit={{ emp.pk }}" class="action-btn" title="Edit in 5-Field Form">
+                    <a href="{% url 'adhoc:employee_master' %}?edit={{ emp.pk }}" class="action-btn" title="Edit Employee">
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                       <span>Edit</span>
                     </a>

@@ -8,7 +8,9 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
+from django.db import transaction
 from django.db.models import Q
+from .employee_ids import allocate_next_employee_id, preview_next_employee_id
 from .search_engine import search_web, get_suggestions, get_instant_answer
 from .models import Employee, DEPARTMENT_CHOICES
 from .forms import LoginForm, RegisterForm, EmployeeForm
@@ -293,19 +295,13 @@ def profile_view(request):
 
 
 # -----------------------------------------------------------------------------
-# EMPLOYEE MASTER - 5 BASIC FIELDS UI & BACKEND
+# EMPLOYEE MASTER UI & BACKEND
 # -----------------------------------------------------------------------------
 
 @login_required
 def employee_master(request):
     """
-    Employee Master screen:
-    Displays and manages employees using basic 5 fields:
-    1. Employee ID (emp_id)
-    2. Full Name (name)
-    3. Email (email)
-    4. Department (department)
-    5. Designation (designation)
+    Employee IDs are allocated by the database-backed sequence on creation.
     """
     search_query = request.GET.get("q", "").strip()
     selected_dept = request.GET.get("dept", "").strip()
@@ -321,20 +317,24 @@ def employee_master(request):
 
         form = EmployeeForm(request.POST, instance=emp_instance)
         if form.is_valid():
-            emp = form.save()
+            if emp_instance:
+                emp = form.save()
+            else:
+                with transaction.atomic():
+                    emp = form.save(commit=False)
+                    emp.emp_id = allocate_next_employee_id()
+                    emp.save()
             verb = "updated" if emp_instance else "added"
             messages.success(request, f"Employee #{emp.emp_id} ({emp.name}) {verb} successfully!")
             return redirect("adhoc:employee_master")
         else:
-            messages.error(request, "Please check the 5 fields below for errors.")
+            messages.error(request, "Please check the employee fields below for errors.")
     else:
         if edit_id:
             emp_to_edit = get_object_or_404(Employee, pk=edit_id)
             form = EmployeeForm(instance=emp_to_edit)
         else:
-            # Pre-calculate recommended next Employee ID (e.g. EMP-1006)
-            last_emp = Employee.objects.order_by("-id").first()
-            next_id = f"EMP-{last_emp.id + 1001 if last_emp else 1001}"
+            next_id = preview_next_employee_id()
             form = EmployeeForm(initial={"emp_id": next_id, "department": "Engineering"})
 
     # Query employees
@@ -345,7 +345,6 @@ def employee_master(request):
             | Q(name__icontains=search_query)
             | Q(email__icontains=search_query)
             | Q(department__icontains=search_query)
-            | Q(designation__icontains=search_query)
         )
     if selected_dept:
         qs = qs.filter(department=selected_dept)
@@ -368,7 +367,7 @@ def employee_master(request):
 
 @login_required
 def employee_edit(request, pk):
-    """Edit existing Employee (5 fields)"""
+    """Edit an existing employee without changing stored designation data."""
     employee = get_object_or_404(Employee, pk=pk)
 
     if request.method == "POST":

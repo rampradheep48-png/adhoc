@@ -2,6 +2,7 @@ import os
 import django
 from decimal import Decimal
 from datetime import date, timedelta
+from django.utils import timezone
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "adhoc_site.settings")
 django.setup()
@@ -327,7 +328,7 @@ def run_seed():
             "urgency": "Standard",
             "hod_approval_status": "Approved",
             "hod_remarks": "Approved. Essential ergonomic setup within departmental capex limits.",
-            "hod_decision_date": date.today(),
+            "hod_decision_date": timezone.now(),
             "hod_user": u_hod,
             "assignment_status": "Unassigned",
         }
@@ -397,7 +398,7 @@ def run_seed():
             "urgency": "Critical",
             "hod_approval_status": "Approved",
             "hod_remarks": "Approved unanimously by IT Steering Committee.",
-            "hod_decision_date": date.today(),
+            "hod_decision_date": timezone.now(),
             "hod_user": u_hod,
             "assigned_officer": u_officer,
             "assignment_status": "Assigned",

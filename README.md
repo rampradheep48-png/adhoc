@@ -50,6 +50,17 @@ The root `render.yaml` defines a free Render web service. Set `DATABASE_URL` in 
 
 The deployment installs Gunicorn, collects static files, runs database migrations, and generates a Django `SECRET_KEY`. Render's free web service can spin down when idle. Uploaded invoice and quotation files use the web service's temporary filesystem and can be lost on restarts or redeploys; use persistent object storage if those files must be retained.
 
+## Vercel / Neon environment requirements
+
+The Vercel runtime reads `DATABASE_URL_POOLED` first when it is set, then falls
+back to `DATABASE_URL` (and the supported PostgreSQL URL aliases). Configure
+these values in the Vercel project environment, not in source control. Set
+`SECRET_KEY` there as well; never use the development fallback in a production
+environment. For migrations, use the direct Neon `DATABASE_URL` from a trusted
+deployment environment and run `python backend/manage.py migrate` against the
+intended staging database before deployment. Vercel's routing config does not
+apply Django migrations automatically.
+
 ## Local Setup & Run Instructions
 1. Ensure PostgreSQL is running with database `adhoc_db` configured via `.env` or environment variables (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`).
 2. Activate `.venv` and run migrations + seed:
@@ -70,3 +81,52 @@ The deployment installs Gunicorn, collects static files, runs database migration
    ```powershell
    .venv\Scripts\python.exe test_e2e_procurement_complete.py
    ```
+
+## Employee Master demo dataset
+
+The Employee Master demo schema is additive: it keeps the existing five-field
+employee table and API, and adds department/designation/branch masters plus
+employment, contact, address, and document-metadata relations. The dataset uses
+fictional records only; document references are placeholders, not uploaded files.
+The Employee Master form generates sequential `EMP-<number>` IDs on the server
+and no longer displays the Designation field; existing designation data remains
+stored and is preserved by API updates.
+
+Preview the planned counts without opening a database connection:
+```powershell
+.venv\Scripts\python.exe backend\manage.py seed_employee_demo --dry-run
+```
+
+For a local database, apply the additive Django migration and seed the dataset:
+```powershell
+.venv\Scripts\python.exe backend\manage.py migrate
+.venv\Scripts\python.exe backend\manage.py seed_employee_demo
+```
+
+To select a count between 100 and 200, pass `--count 175`. Re-running the seed
+is idempotent and does not update or delete existing rows. It aborts on conflicting
+demo identifiers rather than overwriting them. Never run schema migrations or
+seed writes against the production Neon database without explicit operator
+approval. The command additionally requires `--confirm-neon-write` and verifies
+that the configured PostgreSQL host ends in `.neon.tech` before permitting
+Neon writes. Review the [dataset summary](./docs/employee_demo_dataset_summary.md)
+and run the read-only [verification queries](./docs/employee_demo_verification.sql)
+after a seed.
+
+## Isolated procurement stress test
+
+`stress_test_procurement_suite.py` creates test requisitions, approvals,
+assignments, and RFQs; it does not clean those records up. Run it only against
+an isolated local or staging database, never production. The script defaults to
+`http://localhost:8000` and refuses remote hosts unless
+`ALLOW_REMOTE_STRESS_TEST=1` is explicitly set. For a local app:
+
+```powershell
+$env:BASE_URL = "http://127.0.0.1:8000"
+.venv\Scripts\python.exe stress_test_procurement_suite.py
+```
+
+The script requires the seeded operational accounts and vendors. It exits
+unsuccessfully if any login, RBAC, requisition, approval, assignment, RFQ, PDF,
+or audit-log threshold fails. Remote execution should only be enabled when the
+target is an isolated staging environment and its write impact is approved.

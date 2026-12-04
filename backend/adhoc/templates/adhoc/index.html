@@ -222,7 +222,7 @@
                 <label class="form-label" for="fEmpId">
                   <span>Employee ID</span>
                 </label>
-                <input type="text" id="fEmpId" class="input-control" placeholder="e.g. EMP-1006" required>
+                <input type="text" id="fEmpId" class="input-control" placeholder="Generated automatically" readonly required>
               </div>
 
               <!-- 2. Full Name -->
@@ -254,15 +254,8 @@
                   <option value="Sales">Sales</option>
                   <option value="Operations">Operations</option>
                   <option value="Product">Product</option>
+                  <option value="Procurement">Procurement</option>
                 </select>
-              </div>
-
-              <!-- 5. Designation -->
-              <div class="form-group">
-                <label class="form-label" for="fEmpDesig">
-                  <span>Designation</span>
-                </label>
-                <input type="text" id="fEmpDesig" class="input-control" placeholder="e.g. Senior Software Architect" required>
               </div>
             </div>
 
@@ -292,6 +285,7 @@
             <option value="Sales">Sales</option>
             <option value="Operations">Operations</option>
             <option value="Product">Product</option>
+            <option value="Procurement">Procurement</option>
           </select>
 
           <span id="empCountText" style="font-size:13px;color:var(--text-muted);font-weight:600">Showing 0 records</span>
@@ -306,13 +300,12 @@
                 <th>2. Full Name</th>
                 <th>3. Email Address</th>
                 <th>4. Department</th>
-                <th>5. Designation</th>
                 <th style="text-align:right">Actions</th>
               </tr>
             </thead>
             <tbody id="empTableBody">
               <tr>
-                <td colspan="6" style="text-align:center;padding:36px;color:var(--text-muted)">
+                <td colspan="5" style="text-align:center;padding:36px;color:var(--text-muted)">
                   Loading employee records from API...
                 </td>
               </tr>
