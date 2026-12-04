@@ -1,5 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE } from "../utils/api";
+
+const EMPLOYEE_TABS = [
+  { id: "dashboard", label: "Dashboard & Reports" },
+  { id: "master", label: "Employee Master" },
+];
 
 const DEPARTMENTS = [
   "Engineering",
@@ -13,7 +18,9 @@ const DEPARTMENTS = [
 ];
 
 export default function EmployeesView({ active, refreshTrigger, showToast }) {
+  const [activeTab, setActiveTab] = useState("dashboard");
   const [employees, setEmployees] = useState([]);
+  const [allEmployees, setAllEmployees] = useState([]);
   const [totalAll, setTotalAll] = useState(0);
   const [deptCount, setDeptCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -57,6 +64,9 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
         if (res.ok && data.success) {
           const list = data.employees || [];
           setEmployees(list);
+          if (!q.trim() && !dept) {
+            setAllEmployees(list);
+          }
           setTotalAll(data.total_all ?? list.length);
           const uniqueDepts = new Set(list.map((e) => e.department));
           setDeptCount((data.departments || Array.from(uniqueDepts)).length);
@@ -82,6 +92,56 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
     return () => clearTimeout(timer);
   }, [active, searchQuery, deptFilter, refreshTrigger, loadEmployees]);
 
+  useEffect(() => {
+    if (!active) return;
+    fetch(`${API_BASE}/api/employees/`, { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success && Array.isArray(data.employees)) {
+          setAllEmployees(data.employees);
+        }
+      })
+      .catch(() => {});
+  }, [active, refreshTrigger]);
+
+  const reportStats = useMemo(() => {
+    const source = allEmployees.length ? allEmployees : employees;
+    const deptMap = {};
+    const desigMap = {};
+    source.forEach((emp) => {
+      const dept = emp.department || "Unassigned";
+      deptMap[dept] = (deptMap[dept] || 0) + 1;
+      const desig = emp.designation || "General";
+      if (!desigMap[desig]) {
+        desigMap[desig] = { designation: desig, departments: new Set(), count: 0 };
+      }
+      desigMap[desig].count += 1;
+      desigMap[desig].departments.add(dept);
+    });
+    const totalCount = totalAll || source.length;
+    const deptBreakdown = Object.entries(deptMap)
+      .map(([dept, count]) => ({
+        department: dept,
+        count,
+        share: totalCount ? Math.round((count / totalCount) * 100) : 0,
+      }))
+      .sort((a, b) => b.count - a.count);
+    const desigBreakdown = Object.values(desigMap)
+      .map((d) => ({
+        designation: d.designation,
+        departments: Array.from(d.departments).join(", "),
+        count: d.count,
+      }))
+      .sort((a, b) => b.count - a.count);
+    return {
+      source,
+      deptBreakdown,
+      desigBreakdown,
+      uniqueDesignations: desigBreakdown.length,
+      topDept: deptBreakdown[0] || { department: "-", count: 0, share: 0 },
+    };
+  }, [allEmployees, employees, totalAll]);
+
   function resetForm(listOverride) {
     setEditingId(null);
     setName("");
@@ -92,14 +152,17 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
   }
 
   function startEdit(emp) {
+    setActiveTab("master");
     setEditingId(emp.id);
     setEmpId(emp.emp_id || "");
     setName(emp.name || "");
     setEmail(emp.email || "");
     setDepartment(emp.department || "Engineering");
     setDesignation(emp.designation || "");
-    formCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    setTimeout(() => nameInputRef.current?.focus(), 50);
+    setTimeout(() => {
+      formCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      nameInputRef.current?.focus();
+    }, 50);
   }
 
   async function handleSubmit(e) {
@@ -174,7 +237,228 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
 
   return (
     <main className="main-content screen-view active" id="viewEmployees">
-      <div className="stats-grid">
+      <div className="proc-tabs-header">
+        <div className="proc-nav-tabs" id="empNavTabsList">
+          {EMPLOYEE_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`proc-tab-btn ${activeTab === t.id ? "active" : ""}`}
+              onClick={() => setActiveTab(t.id)}
+            >
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {activeTab === "dashboard" ? (
+        <>
+          <div className="stats-grid">
+            <div className="stat-card">
+              <div className="stat-icon" style={{ background: "var(--accent-light)", color: "var(--accent)", fontWeight: 800 }}>
+                EMP
+              </div>
+              <div>
+                <div className="stat-val">{totalAll}</div>
+                <div className="stat-desc">Total Employees</div>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon" style={{ background: "#f3e8ff", color: "#7e22ce", fontWeight: 800 }}>
+                DEP
+              </div>
+              <div>
+                <div className="stat-val">{deptCount}</div>
+                <div className="stat-desc">Active Departments</div>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon" style={{ background: "#dcfce7", color: "#15803d", fontWeight: 800 }}>
+                ROL
+              </div>
+              <div>
+                <div className="stat-val">{reportStats.uniqueDesignations}</div>
+                <div className="stat-desc">Unique Designations</div>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon" style={{ background: "#fef3c7", color: "#b45309", fontWeight: 800 }}>
+                TOP
+              </div>
+              <div>
+                <div className="stat-val">{reportStats.topDept.count}</div>
+                <div className="stat-desc">Largest Dept: {reportStats.topDept.department}</div>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
+            <div className="proc-section-card" style={{ marginBottom: 0 }}>
+              <h4 style={{ margin: "0 0 10px", fontSize: 15, fontWeight: 700 }}>
+                Department Headcount Report
+              </h4>
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Department</th>
+                      <th>Employees</th>
+                      <th>Share</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportStats.deptBreakdown.length ? (
+                      reportStats.deptBreakdown.map((d) => (
+                        <tr key={d.department}>
+                          <td>
+                            <strong>{d.department}</strong>
+                          </td>
+                          <td>{d.count}</td>
+                          <td>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <div
+                                style={{
+                                  width: 72,
+                                  height: 6,
+                                  borderRadius: 99,
+                                  background: "#e2e8f0",
+                                  overflow: "hidden",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${d.share}%`,
+                                    height: "100%",
+                                    background: "var(--accent)",
+                                  }}
+                                />
+                              </div>
+                              <span style={{ fontSize: 12, fontWeight: 600 }}>{d.share}%</span>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={3} style={{ textAlign: "center", color: "var(--text-muted)" }}>
+                          No department data available.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="proc-section-card" style={{ marginBottom: 0 }}>
+              <h4 style={{ margin: "0 0 10px", fontSize: 15, fontWeight: 700 }}>
+                Designation Summary Report
+              </h4>
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Designation</th>
+                      <th>Department(s)</th>
+                      <th>Count</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportStats.desigBreakdown.length ? (
+                      reportStats.desigBreakdown.map((d) => (
+                        <tr key={d.designation}>
+                          <td>
+                            <strong>{d.designation}</strong>
+                          </td>
+                          <td>{d.departments}</td>
+                          <td>{d.count}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={3} style={{ textAlign: "center", color: "var(--text-muted)" }}>
+                          No designations recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div className="proc-section-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
+                Employee Directory Report ({reportStats.source.length})
+              </h4>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setActiveTab("master")}
+              >
+                + Add / Manage Employees
+              </button>
+            </div>
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Employee ID</th>
+                    <th>Full Name</th>
+                    <th>Email Address</th>
+                    <th>Department</th>
+                    <th>Designation</th>
+                    <th style={{ textAlign: "right" }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportStats.source.length ? (
+                    reportStats.source.map((emp) => (
+                      <tr key={emp.id}>
+                        <td>
+                          <span className="id-badge">{emp.emp_id}</span>
+                        </td>
+                        <td>
+                          <strong>{emp.name}</strong>
+                        </td>
+                        <td>{emp.email}</td>
+                        <td>
+                          <span className="id-badge" style={{ background: "var(--accent-light)", color: "var(--accent)" }}>
+                            {emp.department}
+                          </span>
+                        </td>
+                        <td>{emp.designation}</td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => startEdit(emp)}
+                          >
+                            Edit
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: "center", padding: 24, color: "var(--text-muted)" }}>
+                        No employees recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="stats-grid">
         <div className="stat-card">
           <div className="stat-icon" style={{ background: "var(--accent-light)", color: "var(--accent)" }}>
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
@@ -369,11 +653,11 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
         <table className="data-table">
           <thead>
             <tr>
-              <th style={{ width: 130 }}>1. Employee ID</th>
-              <th>2. Full Name</th>
-              <th>3. Email Address</th>
-              <th>4. Department</th>
-              <th>5. Designation</th>
+              <th style={{ width: 130 }}>Employee ID</th>
+              <th>Full Name</th>
+              <th>Email Address</th>
+              <th>Department</th>
+              <th>Designation</th>
               <th style={{ textAlign: "right" }}>Actions</th>
             </tr>
           </thead>
@@ -474,6 +758,8 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
           </tbody>
         </table>
       </div>
+        </>
+      )}
     </main>
   );
 }
