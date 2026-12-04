@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, apiFetch, getRoleCode } from "./utils/api";
 import ToastContainer from "./components/ToastContainer";
 import LoginScreen from "./components/LoginScreen";
@@ -30,6 +30,8 @@ export default function App() {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [requestedProcTab, setRequestedProcTab] = useState(null);
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
 
   const showToast = useCallback((message, type = "success") => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -43,7 +45,7 @@ export default function App() {
   }, []);
 
   const loadNotifications = useCallback(async (userOverride) => {
-    const user = userOverride || currentUser;
+    const user = userOverride || currentUserRef.current;
     const role = getRoleCode(user);
     if (!user || role === "ADMIN_LITE" || role === "ANONYMOUS") return;
     try {
@@ -53,11 +55,11 @@ export default function App() {
     } catch (e) {
       // ignore background notification errors
     }
-  }, [currentUser]);
+  }, []);
 
   const switchView = useCallback(
     (target, userOverride = null) => {
-      const u = userOverride || currentUser;
+      const u = userOverride || currentUserRef.current;
       const rCode = getRoleCode(u);
       if (target === "procurement" && (rCode === "ADMIN_LITE" || u?.role === "admin_lite")) {
         showToast(
@@ -80,7 +82,7 @@ export default function App() {
         window.location.hash = HASH_MAP[target];
       }
     },
-    [currentUser, showToast]
+    [showToast]
   );
 
   const handleAuthenticatedUser = useCallback(
@@ -105,6 +107,9 @@ export default function App() {
     [switchView, loadNotifications]
   );
 
+  const handleAuthRef = useRef(handleAuthenticatedUser);
+  handleAuthRef.current = handleAuthenticatedUser;
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", "light");
     try {
@@ -128,7 +133,7 @@ export default function App() {
         }
         const data = await res.json();
         if (data.authenticated && data.user) {
-          handleAuthenticatedUser(data.user);
+          handleAuthRef.current(data.user);
         } else {
           setShowLogin(true);
         }
@@ -137,7 +142,7 @@ export default function App() {
         console.error("Auth check failed:", err);
         setShowLogin(true);
       });
-  }, [handleAuthenticatedUser]);
+  }, []);
 
   async function handleLogout() {
     try {

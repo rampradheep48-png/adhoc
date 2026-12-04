@@ -29,8 +29,10 @@ export default function DashboardView({
   const [invoicesCount, setInvoicesCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
+  const userKey = currentUser ? `${currentUser.id || currentUser.username || ""}:${role}` : "";
+
   const loadAll = useCallback(async () => {
-    if (!currentUser) return;
+    if (!userKey) return;
     setLoading(true);
     try {
       const jobs = [
@@ -93,7 +95,7 @@ export default function DashboardView({
     } finally {
       setLoading(false);
     }
-  }, [currentUser, isAdminLite, isProcReportRole]);
+  }, [userKey, isAdminLite, isProcReportRole]);
 
   useEffect(() => {
     if (!active) return;
