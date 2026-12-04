@@ -345,7 +345,7 @@ function showLoginOverlay() {
 }
 
 const ROLE_LABELS = {
-  ADMIN: "Administrator (Full Access)",
+  ADMIN: "Administrator",
   ADMIN_LITE: "Admin Lite (Purchase Only)",
   REQUESTER: "Requester (PR & Technical Eval)",
   HOD: "Head of Department (HOD)",
