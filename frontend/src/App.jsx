@@ -66,6 +66,13 @@ export default function App() {
         window.location.hash = "employees";
         return;
       }
+      if (target === "po" && rCode !== "ADMIN_LITE") {
+        showToast("Access Denied: Purchase module is only available for Admin Lite accounts.", "error");
+        const fallback = rCode !== "ADMIN" && rCode !== "ANONYMOUS" ? "procurement" : "employees";
+        setCurrentView(fallback);
+        window.location.hash = HASH_MAP[fallback] || "employees";
+        return;
+      }
       setCurrentView(target);
       if (HASH_MAP[target]) {
         window.location.hash = HASH_MAP[target];
@@ -84,7 +91,7 @@ export default function App() {
         switchView("procurement", user);
       } else if (hash === "#accounting") {
         switchView("accounting", user);
-      } else if (hash === "#purchase-orders") {
+      } else if (hash === "#purchase-orders" && rCode === "ADMIN_LITE") {
         switchView("po", user);
       } else if (rCode !== "ADMIN" && rCode !== "ADMIN_LITE") {
         switchView("procurement", user);
@@ -228,7 +235,7 @@ export default function App() {
           />
 
           <PurchaseView
-            active={currentView === "po"}
+            active={currentView === "po" && getRoleCode(currentUser) === "ADMIN_LITE"}
             subtab={purchaseSubtab}
             onSubtabChange={setPurchaseSubtab}
             vendorCatalog={vendorCatalog}

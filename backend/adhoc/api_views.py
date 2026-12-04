@@ -138,6 +138,21 @@ def require_api_auth(view_func):
     return _wrapped
 
 
+def require_admin_lite(view_func):
+    """Restrict the Purchase module endpoints strictly to ADMIN_LITE accounts."""
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not request.user or not request.user.is_authenticated:
+            return JsonResponse({"success": False, "error": "Authentication required."}, status=401)
+        if get_user_role(request.user) != "ADMIN_LITE":
+            return JsonResponse(
+                {"success": False, "error": "Access Denied: Purchase module is only accessible to Admin Lite accounts."},
+                status=403,
+            )
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
 @csrf_exempt
 def api_login(request):
     """
@@ -429,7 +444,7 @@ def api_departments(request):
 # -----------------------------------------------------------------------------
 
 @csrf_exempt
-@require_api_auth
+@require_admin_lite
 def api_po_list_create(request):
     """
     GET  /api/purchase-orders/ -> List POs with optional search (?q=) and status filter (?status=)
@@ -629,7 +644,7 @@ def api_po_list_create(request):
 
 
 @csrf_exempt
-@require_api_auth
+@require_admin_lite
 def api_po_detail_update_delete(request, pk):
     """
     GET    /api/purchase-orders/<pk>/ -> Retrieve single PO with items
@@ -812,7 +827,7 @@ def api_po_detail_update_delete(request, pk):
     return HttpResponseNotAllowed(["GET", "PUT", "PATCH", "DELETE"])
 
 
-@require_api_auth
+@require_admin_lite
 def api_po_statuses(request):
     """
     GET /api/purchase-orders/statuses/
@@ -1080,7 +1095,7 @@ def serialize_supplier_invoice(inv: SupplierInvoice) -> dict:
 
 
 @csrf_exempt
-@require_api_auth
+@require_admin_lite
 def api_goods_receipts_list_create(request):
     """
     GET /api/goods-receipts/
@@ -1198,7 +1213,7 @@ def api_goods_receipts_list_create(request):
 
 
 @csrf_exempt
-@require_api_auth
+@require_admin_lite
 def api_goods_receipt_delete(request, pk):
     """DELETE /api/goods-receipts/<id>/"""
     if request.method != "DELETE":
@@ -1213,7 +1228,7 @@ def api_goods_receipt_delete(request, pk):
 
 
 @csrf_exempt
-@require_api_auth
+@require_admin_lite
 def api_supplier_invoices_list_create(request):
     """
     GET /api/supplier-invoices/
@@ -1343,7 +1358,7 @@ def api_supplier_invoices_list_create(request):
     return HttpResponseNotAllowed(["GET", "POST"])
 
 
-@require_api_auth
+@require_admin_lite
 def api_supplier_invoice_download(request, pk):
     """GET /api/supplier-invoices/<id>/download/"""
     from django.http import FileResponse
@@ -1360,7 +1375,7 @@ def api_supplier_invoice_download(request, pk):
 
 
 @csrf_exempt
-@require_api_auth
+@require_admin_lite
 def api_supplier_invoice_delete(request, pk):
     """DELETE /api/supplier-invoices/<id>/"""
     if request.method != "DELETE":
@@ -1375,7 +1390,7 @@ def api_supplier_invoice_delete(request, pk):
 
 
 @csrf_exempt
-@require_api_auth
+@require_admin_lite
 def api_supplier_invoice_parse(request):
     """
     POST /api/supplier-invoices/parse-invoice/
