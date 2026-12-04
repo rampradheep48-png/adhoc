@@ -119,6 +119,31 @@ export default function PurchaseOrderTab({
   const pendingCount = purchaseOrders.filter((p) => p.status === "Pending").length;
   const approvedCount = purchaseOrders.filter((p) => p.status === "Approved").length;
 
+  const hasVendorInfo =
+    (vendorSelect && vendorSelect !== "__custom__") || customVendor.trim().length > 0;
+  const hasValidItemInfo = lineItems.some(
+    (it) => (it.product_name || "").trim().length > 0 && (parseFloat(it.unit_price) || 0) > 0
+  );
+
+  const computedPoStatus = useMemo(() => {
+    if (status === "Cancelled") return "Cancelled";
+    if (editingId && (status === "Completed" || status === "Approved")) {
+      return hasVendorInfo && hasValidItemInfo ? status : "Draft";
+    }
+    if (hasVendorInfo && orderDate && hasValidItemInfo && totals.netAmount > 0) {
+      return "Pending";
+    }
+    return "Draft";
+  }, [status, editingId, hasVendorInfo, orderDate, hasValidItemInfo, totals.netAmount]);
+
+  const statusMeta = {
+    Draft: { label: "Draft", hint: "Enter vendor & priced item to activate", cls: "badge-draft" },
+    Pending: { label: "Pending Approval", hint: "Auto-set from order details", cls: "badge-pending" },
+    Approved: { label: "Approved", hint: "Auto-updated from Goods Received / Invoice", cls: "badge-approved" },
+    Completed: { label: "Completed", hint: "Auto-updated from full Payment / Settlement", cls: "badge-completed" },
+    Cancelled: { label: "Cancelled", hint: "Order cancelled", cls: "badge-cancelled" },
+  }[computedPoStatus] || { label: computedPoStatus, hint: "Auto-updated", cls: "badge-pending" };
+
   function handleVendorSelectChange(vId) {
     setVendorSelect(vId);
     if (!vId) {
@@ -289,7 +314,7 @@ export default function PurchaseOrderTab({
       company_details: companyDetails.trim(),
       company_queries: companyQueries.trim(),
       order_date: orderDate,
-      status,
+      status: computedPoStatus,
       tax_rate: parseFloat(taxRate) || 0,
       discount_type: discountType,
       discount_value: parseFloat(discountValue) || 0,
@@ -532,21 +557,35 @@ export default function PurchaseOrderTab({
                   <circle cx="12" cy="12" r="10" />
                   <polyline points="12 6 12 12 14 14" />
                 </svg>
-                <span>PO Status</span>
+                <span>PO Status (Auto)</span>
               </label>
-              <select
+              <div
                 id="fPoStatus"
-                className="input-control select-control"
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                required
+                className="input-control"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  background: "#f8fafc",
+                  cursor: "default",
+                }}
               >
-                <option value="Draft">Draft</option>
-                <option value="Pending">Pending Approval</option>
-                <option value="Approved">Approved</option>
-                <option value="Completed">Completed</option>
-                <option value="Cancelled">Cancelled</option>
-              </select>
+                <span className={`status-badge ${statusMeta.cls}`}>{statusMeta.label}</span>
+                <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {statusMeta.hint}
+                </span>
+              </div>
+              {editingId && (
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12, color: "var(--text-sub)", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={status === "Cancelled"}
+                    onChange={(e) => setStatus(e.target.checked ? "Cancelled" : "Pending")}
+                  />
+                  <span>Mark Order as Cancelled</span>
+                </label>
+              )}
             </div>
           </div>
 

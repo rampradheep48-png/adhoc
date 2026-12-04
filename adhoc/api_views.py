@@ -176,6 +176,15 @@ def api_login(request):
     user = authenticate(request, username=username, password=password)
 
     if not user:
+        if username.casefold() == "admin lite":
+            user = authenticate(request, username="admin_lite", password=password)
+
+    if not user:
+        matching_users = list(User.objects.filter(username__iexact=username)[:2])
+        if len(matching_users) == 1:
+            user = authenticate(request, username=matching_users[0].username, password=password)
+
+    if not user:
         try:
             u_obj = User.objects.get(email__iexact=username)
             user = authenticate(request, username=u_obj.username, password=password)
@@ -443,6 +452,42 @@ def api_departments(request):
 # PURCHASE ORDER (PO) CRUD APIS
 # -----------------------------------------------------------------------------
 
+def sync_po_status(po: PurchaseOrder, explicit_status: str = None) -> str:
+    """
+    Automatically computes and updates PO Status from live order information:
+    - 'Cancelled' if explicitly cancelled (or already Cancelled unless reopened)
+    - 'Completed' when total paid >= PO net total OR Paid invoice with Accepted GRN
+    - 'Approved' when an Accepted GRN, Approved/Paid Supplier Invoice, or partial Payment exists
+    - 'Pending' when vendor and line items / positive amount are present
+    - 'Draft' when order information is incomplete
+    """
+    if explicit_status == "Cancelled" or (po.status == "Cancelled" and explicit_status != "__reopen__"):
+        target = "Cancelled"
+    else:
+        has_vendor = bool((po.vendor_name or "").strip())
+        has_items = po.items.exists() and (po.total_amount is not None and po.total_amount > Decimal("0.00"))
+        if not has_items and po.total_amount is not None and po.total_amount > Decimal("0.00"):
+            has_items = True
+        total_paid = sum((p.amount_paid for p in po.payments.all()), Decimal("0.00"))
+        has_paid_inv = po.invoices.filter(payment_status="Paid").exists()
+        has_approved_inv = po.invoices.filter(payment_status="Approved").exists()
+        has_grn_accepted = po.goods_receipts.filter(qc_status="Accepted").exists()
+
+        if (po.total_amount and po.total_amount > Decimal("0.00") and total_paid >= po.total_amount) or (has_paid_inv and has_grn_accepted):
+            target = "Completed"
+        elif has_grn_accepted or has_approved_inv or has_paid_inv or total_paid > Decimal("0.00"):
+            target = "Approved"
+        elif has_vendor and has_items:
+            target = "Pending"
+        else:
+            target = "Draft"
+
+    if po.status != target:
+        po.status = target
+        po.save(update_fields=["status", "updated_at"])
+    return target
+
+
 @csrf_exempt
 @require_admin_lite
 def api_po_list_create(request):
@@ -631,6 +676,7 @@ def api_po_list_create(request):
                         discount_percent=item_data["discount_percent"],
                         line_total=item_data["line_total"],
                     )
+                sync_po_status(po, explicit_status="Cancelled" if status_val == "Cancelled" else None)
         except IntegrityError:
             return JsonResponse({"success": False, "error": f"PO Number '{po_number}' already exists."}, status=400)
 
@@ -807,6 +853,7 @@ def api_po_detail_update_delete(request, pk):
                 po.discount_amount = calc_discount
                 po.total_amount = max(Decimal("0.00"), amount_after_tax - calc_discount)
                 po.save()
+                sync_po_status(po, explicit_status="Cancelled" if status_val == "Cancelled" else "__reopen__")
         except IntegrityError:
             return JsonResponse({"success": False, "error": f"PO Number '{po_number}' is already registered."}, status=400)
 
@@ -1194,6 +1241,8 @@ def api_goods_receipts_list_create(request):
                             rejected_quantity=rej_q,
                             condition=(item.get("condition") or "Passed QC").strip(),
                         )
+                    if po_obj:
+                        sync_po_status(po_obj)
                 break
             except ValueError as ve:
                 return JsonResponse({"success": False, "error": str(ve)}, status=400)
@@ -1221,7 +1270,10 @@ def api_goods_receipt_delete(request, pk):
     try:
         grn = GoodsReceipt.objects.get(pk=pk)
         num = grn.grn_number
+        po_obj = grn.purchase_order
         grn.delete()
+        if po_obj:
+            sync_po_status(po_obj)
         return JsonResponse({"success": True, "message": f"Goods Receipt {num} deleted successfully!"})
     except GoodsReceipt.DoesNotExist:
         return JsonResponse({"success": False, "error": "Goods Receipt not found"}, status=404)
@@ -1349,6 +1401,9 @@ def api_supplier_invoices_list_create(request):
             except Exception as e:
                 print(f"Error saving base64 file: {e}")
 
+        if po_obj:
+            sync_po_status(po_obj)
+
         return JsonResponse({
             "success": True,
             "message": f"Supplier Invoice {inv.invoice_number} saved successfully!",
@@ -1383,7 +1438,10 @@ def api_supplier_invoice_delete(request, pk):
     try:
         inv = SupplierInvoice.objects.get(pk=pk)
         num = inv.invoice_number
+        po_obj = inv.purchase_order
         inv.delete()
+        if po_obj:
+            sync_po_status(po_obj)
         return JsonResponse({"success": True, "message": f"Supplier Invoice {num} deleted successfully!"})
     except SupplierInvoice.DoesNotExist:
         return JsonResponse({"success": False, "error": "Supplier Invoice not found"}, status=404)
@@ -1803,6 +1861,7 @@ def api_payments_list_create(request):
                         else:
                             inv_obj.payment_status = "Approved"
                         inv_obj.save()
+                    sync_po_status(po)
                 break
             except IntegrityError:
                 continue
@@ -1827,7 +1886,10 @@ def api_payment_delete(request, pk):
     try:
         p = VendorPayment.objects.get(pk=pk)
         num = p.payment_number
+        po_obj = p.purchase_order
         p.delete()
+        if po_obj:
+            sync_po_status(po_obj)
         return JsonResponse({"success": True, "message": f"Payment {num} removed successfully!"})
     except VendorPayment.DoesNotExist:
         return JsonResponse({"success": False, "error": "Payment record not found"}, status=404)
