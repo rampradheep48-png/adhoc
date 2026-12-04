@@ -123,9 +123,11 @@ try:
 except ImportError:
     pass
 
-# Load DATABASE_URL / POSTGRES_URL for Cloud Deployment (Vercel Postgres / Neon / Supabase)
+# Load pooled DB URL first on serverless (Vercel), otherwise DATABASE_URL / POSTGRES_URL
 CLOUD_DATABASE_URL = (
-    os.environ.get('DATABASE_URL')
+    (os.environ.get('DATABASE_URL_POOLED') if IS_VERCEL else '')
+    or os.environ.get('DATABASE_URL')
+    or os.environ.get('DATABASE_URL_POOLED')
     or os.environ.get('POSTGRES_URL')
     or os.environ.get('POSTGRES_PRISMA_URL')
     or ''
@@ -145,7 +147,8 @@ def parse_database_url(url: str) -> dict:
         'PASSWORD': parsed.password or '',
         'HOST': parsed.hostname or 'localhost',
         'PORT': str(parsed.port or 5432),
-        'CONN_MAX_AGE': 60,
+        'CONN_MAX_AGE': 0 if IS_VERCEL else 60,
+        'DISABLE_SERVER_SIDE_CURSORS': IS_VERCEL or ('pooled' in (parsed.hostname or '')),
         'OPTIONS': {},
     }
     if 'sslmode' in qs:
