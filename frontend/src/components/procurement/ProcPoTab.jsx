@@ -59,6 +59,8 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
 
   // HOD-approved PR -> PO Modal State
   const [poModalReq, setPoModalReq] = useState(null);
+  const [poSearch, setPoSearch] = useState("");
+  const [poStatusFilter, setPoStatusFilter] = useState("");
   const [poDue, setPoDue] = useState("");
   const [poPay, setPoPay] = useState("Net 30 Days");
   const [poShip, setPoShip] = useState(
@@ -92,6 +94,27 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
   const vendors = (data && data.vendors) || [];
   const ready = (data && data.ready_for_po) || [];
   const pos = (data && data.purchase_orders) || [];
+
+  const filteredPos = useMemo(() => {
+    const q = poSearch.trim().toLowerCase();
+    return pos.filter((p) => {
+      if (poStatusFilter && p.status !== poStatusFilter) return false;
+      if (!q) return true;
+      return (
+        (p.po_number || "").toLowerCase().includes(q) ||
+        (p.pr_number || "").toLowerCase().includes(q) ||
+        (p.vendor_name || "").toLowerCase().includes(q) ||
+        (p.pr_title || "").toLowerCase().includes(q)
+      );
+    });
+  }, [pos, poSearch, poStatusFilter]);
+
+  const poStats = useMemo(() => {
+    const totalSpend = pos.reduce((s, p) => s + (parseFloat(p.total_amount) || 0), 0);
+    const issuedCount = pos.filter((p) => ["Issued", "Fulfilled", "Partially Fulfilled"].includes(p.status)).length;
+    const draftCount = pos.filter((p) => p.status === "Draft").length;
+    return { count: pos.length, totalSpend, issuedCount, draftCount };
+  }, [pos]);
 
   const totals = useMemo(() => {
     let subtotal = 0;
@@ -139,7 +162,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
     e.preventDefault();
     const isCustom = vendorSelect === "__custom__" || !vendors.length;
     if (isCustom && !customVendorName.trim()) {
-      return showToast("Please select a vendor or enter a vendor name.", "error");
+      return showToast("Please select a supplier or enter a supplier name.", "error");
     }
     const validItems = lineItems
       .filter((it) => (it.item_name || "").trim())
@@ -248,6 +271,53 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
 
   return (
     <>
+      <div className="stats-grid">
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "var(--accent-light)", color: "var(--accent)" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="3" y1="9" x2="21" y2="9" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{poStats.count}</div>
+            <div className="stat-desc">Total Purchase Orders</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#dcfce7", color: "#15803d", fontWeight: 800, fontSize: 20 }}>
+            &#8377;
+          </div>
+          <div>
+            <div className="stat-val">{formatCurrency(poStats.totalSpend)}</div>
+            <div className="stat-desc">Total PO Spend</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fef3c7", color: "#b45309" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{ready.length + poStats.draftCount}</div>
+            <div className="stat-desc">Pending / Draft Orders</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#dbeafe", color: "#1d4ed8" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{poStats.issuedCount}</div>
+            <div className="stat-desc">Issued &amp; Fulfilled Orders</div>
+          </div>
+        </div>
+      </div>
+
       {canCreate && (
         <section className="form-card" style={{ marginBottom: 18 }}>
           <div className="form-card-header">
@@ -284,13 +354,13 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                         {v.name} ({v.vendor_code})
                       </option>
                     ))}
-                    <option value="__custom__">+ Enter Custom Vendor...</option>
+                    <option value="__custom__">+ Enter Custom Supplier...</option>
                   </select>
                 </div>
 
                 {(vendorSelect === "__custom__" || !vendors.length) && (
                   <div className="form-group">
-                    <label className="form-label">Custom Vendor Name *</label>
+                    <label className="form-label">Custom Supplier Name *</label>
                     <input
                       type="text"
                       className="input-control"
@@ -572,7 +642,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
               <tr>
                 <th>PR #</th>
                 <th>Title</th>
-                <th>Approved Vendor</th>
+                <th>Approved Supplier</th>
                 <th>Approved Amount</th>
                 <th>Final HOD Approver</th>
                 <th>Action</th>
@@ -625,16 +695,49 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
       </div>
 
       <div className="proc-section-card">
-        <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>
-          Issued &amp; Draft Procurement Purchase Orders
-        </h3>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+            Issued &amp; Draft Purchase Orders ({filteredPos.length})
+          </h3>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              type="text"
+              className="input-control"
+              style={{ width: 220 }}
+              placeholder="Search PO #, PR #, Supplier..."
+              value={poSearch}
+              onChange={(e) => setPoSearch(e.target.value)}
+            />
+            <select
+              className="input-control"
+              style={{ width: 170 }}
+              value={poStatusFilter}
+              onChange={(e) => setPoStatusFilter(e.target.value)}
+            >
+              <option value="">All Statuses</option>
+              <option value="Draft">Draft</option>
+              <option value="Issued">Issued</option>
+              <option value="Partially Fulfilled">Partially Fulfilled</option>
+              <option value="Fulfilled">Fulfilled</option>
+            </select>
+          </div>
+        </div>
         <div className="table-responsive">
           <table className="data-table">
             <thead>
               <tr>
                 <th>PO #</th>
                 <th>PR #</th>
-                <th>Vendor</th>
+                <th>Supplier</th>
                 <th>Total (INR)</th>
                 <th>Delivery Due</th>
                 <th>Fulfillment</th>
@@ -643,8 +746,8 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
               </tr>
             </thead>
             <tbody>
-              {pos.length ? (
-                pos.map((p) => (
+              {filteredPos.length ? (
+                filteredPos.map((p) => (
                   <tr key={p.id}>
                     <td>
                       <span className="id-badge">{p.po_number}</span>
@@ -706,7 +809,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
         title={poModalReq ? `Create Purchase Order — ${poModalReq.requisition_id}` : ""}
         subtitle={
           poModalReq
-            ? `Approved Vendor: ${poModalReq.selected_vendor ? poModalReq.selected_vendor.name : "-"} | Approved By: ${
+            ? `Approved Supplier: ${poModalReq.selected_vendor ? poModalReq.selected_vendor.name : "-"} | Approved By: ${
                 poModalReq.final_hod_user || "HOD"
               }`
             : ""

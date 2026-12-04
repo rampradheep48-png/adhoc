@@ -1,16 +1,19 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../../utils/api";
-import ProcModal from "./ProcModal";
 import StatusBadge from "./StatusBadge";
 
 export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showToast }) {
+  const todayStr = new Date().toISOString().split("T")[0];
+
   const [grnRes, setGrnRes] = useState(null);
   const [stockRes, setStockRes] = useState(null);
   const [error, setError] = useState("");
   const canRecord = ["ADMIN", "STORE_USER"].includes(role);
 
-  const [grnPo, setGrnPo] = useState(null);
-  const [grnDate, setGrnDate] = useState("");
+  // Inline Goods Received Form State (matching Purchase -> Goods Received)
+  const [selPoId, setSelPoId] = useState("");
+  const [supplierName, setSupplierName] = useState("");
+  const [grnDate, setGrnDate] = useState(todayStr);
   const [grnDn, setGrnDn] = useState("");
   const [grnBatch, setGrnBatch] = useState("BATCH-2026-01");
   const [grnWh, setGrnWh] = useState("Central Store Warehouse A");
@@ -18,6 +21,11 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
   const [confirmStock, setConfirmStock] = useState(true);
   const [isDisputed, setIsDisputed] = useState(false);
   const [grnRemarks, setGrnRemarks] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  // Search / Filter on GRN Log
+  const [grnSearch, setGrnSearch] = useState("");
+  const [grnStatusFilter, setGrnStatusFilter] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -40,6 +48,50 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
     };
   }, [reloadNonce]);
 
+  const issuedPos = (grnRes && grnRes.issued_pos) || [];
+  const grns = (grnRes && grnRes.goods_receipts) || [];
+  const stockItems = (stockRes && stockRes.stock_items) || [];
+  const txns = (stockRes && stockRes.transactions) || [];
+
+  const filteredGrns = useMemo(() => {
+    const q = grnSearch.trim().toLowerCase();
+    return grns.filter((g) => {
+      if (grnStatusFilter === "confirmed" && !g.stock_updated) return false;
+      if (grnStatusFilter === "pending" && g.stock_updated) return false;
+      if (!q) return true;
+      return (
+        (g.grn_number || "").toLowerCase().includes(q) ||
+        (g.po_number || "").toLowerCase().includes(q) ||
+        (g.vendor_name || "").toLowerCase().includes(q) ||
+        (g.delivery_note_ref || "").toLowerCase().includes(q)
+      );
+    });
+  }, [grns, grnSearch, grnStatusFilter]);
+
+  const grnStats = useMemo(() => {
+    const confirmedCount = grns.filter((g) => g.stock_updated).length;
+    return {
+      total: grns.length,
+      confirmed: confirmedCount,
+      openPos: issuedPos.length,
+      stockCount: stockItems.length,
+    };
+  }, [grns, issuedPos, stockItems]);
+
+  const qtySummary = useMemo(() => {
+    let recv = 0;
+    let acc = 0;
+    let rej = 0;
+    let dmg = 0;
+    grnItems.forEach((it) => {
+      recv += parseInt(it.received_quantity || 0, 10);
+      acc += parseInt(it.accepted_quantity || 0, 10);
+      rej += parseInt(it.rejected_quantity || 0, 10);
+      dmg += parseInt(it.damaged_quantity || 0, 10);
+    });
+    return { recv, acc, rej, dmg };
+  }, [grnItems]);
+
   if (error) {
     return (
       <div className="proc-section-card" style={{ borderLeft: "4px solid #dc2626", color: "#991b1b" }}>
@@ -48,14 +100,17 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
     );
   }
 
-  const issuedPos = (grnRes && grnRes.issued_pos) || [];
-  const grns = (grnRes && grnRes.goods_receipts) || [];
-  const stockItems = (stockRes && stockRes.stock_items) || [];
-  const txns = (stockRes && stockRes.transactions) || [];
-
-  function openRecordGrnModal(po) {
-    const today = new Date().toISOString().split("T")[0];
-    setGrnDate(today);
+  function populateFromPo(po) {
+    if (!po) {
+      setSelPoId("");
+      setSupplierName("");
+      setGrnDn("");
+      setGrnItems([]);
+      return;
+    }
+    setSelPoId(String(po.id));
+    setSupplierName(po.vendor_name || "");
+    setGrnDate(todayStr);
     setGrnDn(`DN-${po.po_number}`);
     setGrnBatch("BATCH-2026-01");
     setGrnWh("Central Store Warehouse A");
@@ -69,7 +124,7 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
           po_item_id: it.id,
           item_name: it.item_name,
           category: it.category,
-          unit_measure: it.unit_measure,
+          unit_measure: it.unit_measure || "Units",
           ordered_quantity: it.quantity,
           received_quantity: defQty,
           accepted_quantity: defQty,
@@ -78,16 +133,22 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
         };
       })
     );
-    setGrnPo(po);
   }
 
-  async function submitGrn() {
-    if (!grnPo) return;
+  function handlePoSelectChange(poIdVal) {
+    const found = issuedPos.find((p) => String(p.id) === String(poIdVal));
+    populateFromPo(found || null);
+  }
+
+  async function submitInlineGrn(e) {
+    e.preventDefault();
+    if (!selPoId) return showToast("Please link an Issued Purchase Order.", "error");
+    setSubmitting(true);
     try {
       const res = await apiFetch("/api/procurement/goods-receipts/", {
         method: "POST",
         body: JSON.stringify({
-          po_id: grnPo.id,
+          po_id: selPoId,
           delivered_date: grnDate,
           delivery_note_ref: grnDn.trim(),
           batch_number: grnBatch.trim(),
@@ -106,10 +167,12 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
         }),
       });
       showToast(res.message, "success");
-      setGrnPo(null);
+      populateFromPo(null);
       onReloadAll();
-    } catch (e) {
-      showToast(e.message, "error");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -128,6 +191,282 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
 
   return (
     <>
+      <div className="stats-grid">
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#dbeafe", color: "#1d4ed8" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="21 8 21 21 3 21 3 8" />
+              <rect x="1" y="3" width="22" height="5" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{grnStats.total}</div>
+            <div className="stat-desc">Total Goods Receipts</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#dcfce7", color: "#15803d" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{grnStats.confirmed}</div>
+            <div className="stat-desc">Confirmed &amp; Stock Updated</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fef3c7", color: "#b45309" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{grnStats.openPos}</div>
+            <div className="stat-desc">POs Awaiting Delivery</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#e0f2fe", color: "#0369a1" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{grnStats.stockCount}</div>
+            <div className="stat-desc">Warehouse Stock SKUs</div>
+          </div>
+        </div>
+      </div>
+
+      {canRecord && (
+        <section className="form-card" style={{ marginBottom: 18 }}>
+          <div className="form-card-header">
+            <div className="form-card-title">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="21 8 21 21 3 21 3 8" />
+                <rect x="1" y="3" width="22" height="5" />
+                <line x1="10" y1="12" x2="14" y2="12" />
+              </svg>
+              <span>Record Goods Receipt (GRN)</span>
+            </div>
+          </div>
+
+          <form onSubmit={submitInlineGrn}>
+            <div className="form-grid-po">
+              <div className="form-group">
+                <label className="form-label">Link Purchase Order (PO) *</label>
+                <select
+                  className="input-control"
+                  value={selPoId}
+                  onChange={(e) => handlePoSelectChange(e.target.value)}
+                  required
+                >
+                  <option value="">-- Select Issued PO to Receive --</option>
+                  {issuedPos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.po_number} — {p.vendor_name} (Remaining: {p.remaining_qty})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Supplier</label>
+                <input
+                  type="text"
+                  className="input-control"
+                  placeholder="Select a PO to auto-fill Supplier"
+                  value={supplierName}
+                  onChange={(e) => setSupplierName(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Date Received</label>
+                <input
+                  type="date"
+                  className="input-control"
+                  value={grnDate}
+                  onChange={(e) => setGrnDate(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Delivery Note / Challan #</label>
+                <input
+                  type="text"
+                  className="input-control"
+                  placeholder="e.g. DN-PO-PROC-2026-0001"
+                  value={grnDn}
+                  onChange={(e) => setGrnDn(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Batch / Lot Number</label>
+                <input
+                  type="text"
+                  className="input-control"
+                  value={grnBatch}
+                  onChange={(e) => setGrnBatch(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Delivery Bay / Warehouse</label>
+                <input
+                  type="text"
+                  className="input-control"
+                  value={grnWh}
+                  onChange={(e) => setGrnWh(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {grnItems.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <div className="table-responsive">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Product / Item</th>
+                        <th>Ordered</th>
+                        <th style={{ width: 95 }}>Received</th>
+                        <th style={{ width: 95 }}>Accepted</th>
+                        <th style={{ width: 95 }}>Rejected</th>
+                        <th style={{ width: 95 }}>Damaged</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {grnItems.map((it, idx) => (
+                        <tr key={idx}>
+                          <td>
+                            <strong>{it.item_name}</strong>
+                          </td>
+                          <td>{it.ordered_quantity}</td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="input-control"
+                              value={it.received_quantity}
+                              onChange={(e) =>
+                                setGrnItems((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, received_quantity: e.target.value, accepted_quantity: e.target.value } : x
+                                  )
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="input-control"
+                              value={it.accepted_quantity}
+                              onChange={(e) =>
+                                setGrnItems((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, accepted_quantity: e.target.value } : x))
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="input-control"
+                              value={it.rejected_quantity}
+                              onChange={(e) =>
+                                setGrnItems((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, rejected_quantity: e.target.value } : x))
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="input-control"
+                              value={it.damaged_quantity}
+                              onChange={(e) =>
+                                setGrnItems((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, damaged_quantity: e.target.value } : x))
+                                )
+                              }
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="form-group" style={{ marginTop: 12 }}>
+              <label className="form-label">Inspection / Delivery Remarks</label>
+              <input
+                type="text"
+                className="input-control"
+                placeholder="Notes on condition, packaging, or shortages..."
+                value={grnRemarks}
+                onChange={(e) => setGrnRemarks(e.target.value)}
+              />
+            </div>
+
+            <div
+              style={{
+                marginTop: 12,
+                padding: "12px 16px",
+                background: "#f8fafc",
+                border: "1px solid var(--border)",
+                borderRadius: 10,
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+              }}
+            >
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 16, fontSize: 13 }}>
+                <span>Received: <strong>{qtySummary.recv}</strong></span>
+                <span style={{ color: "#15803d" }}>Accepted: <strong>{qtySummary.acc}</strong></span>
+                <span style={{ color: "#dc2626" }}>Rejected/Damaged: <strong>{qtySummary.rej + qtySummary.dmg}</strong></span>
+              </div>
+
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 14 }}>
+                <label style={{ fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={confirmStock}
+                    disabled={isDisputed}
+                    onChange={(e) => setConfirmStock(e.target.checked)}
+                  />{" "}
+                  Confirm &amp; Update Stock
+                </label>
+                <label style={{ fontSize: 13, color: "#dc2626" }}>
+                  <input
+                    type="checkbox"
+                    checked={isDisputed}
+                    onChange={(e) => setIsDisputed(e.target.checked)}
+                  />{" "}
+                  Flag Dispute (Hold)
+                </label>
+                <button type="submit" className="btn btn-primary" disabled={submitting || !selPoId}>
+                  {submitting ? "Saving GRN..." : "Save Goods Receipt"}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>
           Issued POs Awaiting / Partially Received Goods
@@ -138,7 +477,7 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
               <tr>
                 <th>PO #</th>
                 <th>PR #</th>
-                <th>Vendor</th>
+                <th>Supplier</th>
                 <th>Total Ordered</th>
                 <th>Accepted So Far</th>
                 <th>Remaining</th>
@@ -170,9 +509,12 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          onClick={() => openRecordGrnModal(p)}
+                          onClick={() => {
+                            populateFromPo(p);
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
                         >
-                          Record Goods Receipt
+                          Receive Goods
                         </button>
                       ) : (
                         <StatusBadge status={p.status} />
@@ -193,16 +535,47 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
       </div>
 
       <div className="proc-section-card">
-        <h4 style={{ margin: "0 0 10px", fontSize: 14.5, fontWeight: 700 }}>
-          Goods Receipt Notes (GRN) Log
-        </h4>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h4 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>
+            Goods Receipt Notes (GRN) Log ({filteredGrns.length})
+          </h4>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              type="text"
+              className="input-control"
+              style={{ width: 220 }}
+              placeholder="Search GRN #, PO #, Supplier..."
+              value={grnSearch}
+              onChange={(e) => setGrnSearch(e.target.value)}
+            />
+            <select
+              className="input-control"
+              style={{ width: 165 }}
+              value={grnStatusFilter}
+              onChange={(e) => setGrnStatusFilter(e.target.value)}
+            >
+              <option value="">All GRN Statuses</option>
+              <option value="confirmed">Stock Updated</option>
+              <option value="pending">Pending Stock Update</option>
+            </select>
+          </div>
+        </div>
         <div className="table-responsive">
           <table className="data-table">
             <thead>
               <tr>
                 <th>GRN #</th>
                 <th>PO #</th>
-                <th>Vendor</th>
+                <th>Supplier</th>
                 <th>Date / Delivery Note</th>
                 <th>Received / Accepted / Rejected / Damaged</th>
                 <th>Stock Updated</th>
@@ -210,8 +583,8 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
               </tr>
             </thead>
             <tbody>
-              {grns.length ? (
-                grns.map((g) => (
+              {filteredGrns.length ? (
+                filteredGrns.map((g) => (
                   <tr key={g.id}>
                     <td>
                       <span className="id-badge">{g.grn_number}</span>
@@ -256,7 +629,9 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7}>No GRNs recorded.</td>
+                  <td colSpan={7} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                    No GRNs recorded.
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -266,7 +641,7 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <div className="proc-section-card" style={{ marginBottom: 0 }}>
-          <h4 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>
+          <h4 style={{ margin: "0 0 10px", fontSize: 14.5, fontWeight: 700 }}>
             Live Warehouse Stock Inventory
           </h4>
           <table className="data-table">
@@ -306,7 +681,7 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
         </div>
 
         <div className="proc-section-card" style={{ marginBottom: 0 }}>
-          <h4 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>Stock Transaction Ledger</h4>
+          <h4 style={{ margin: "0 0 10px", fontSize: 14.5, fontWeight: 700 }}>Stock Transaction Ledger</h4>
           <table className="data-table">
             <thead>
               <tr>
@@ -341,153 +716,6 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
           </table>
         </div>
       </div>
-
-      <ProcModal
-        open={Boolean(grnPo)}
-        badge="MODULE 11: GOODS RECEIPT & STOCK UPDATE"
-        title={grnPo ? `Record Goods Receipt — ${grnPo.po_number}` : ""}
-        subtitle={grnPo ? `Vendor: ${grnPo.vendor_name} | Ordered: ${grnPo.ordered_qty} | Remaining: ${grnPo.remaining_qty}` : ""}
-        onClose={() => setGrnPo(null)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setGrnPo(null)}>
-              Cancel
-            </button>
-            <button type="button" className="btn btn-primary" onClick={submitGrn}>
-              Save Goods Receipt
-            </button>
-          </>
-        }
-      >
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 10, marginBottom: 12 }}>
-          <div>
-            <label className="form-label">Delivery Date</label>
-            <input type="date" className="input-control" value={grnDate} onChange={(e) => setGrnDate(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Delivery Note / Challan *</label>
-            <input className="input-control" value={grnDn} onChange={(e) => setGrnDn(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Batch / Lot #</label>
-            <input className="input-control" value={grnBatch} onChange={(e) => setGrnBatch(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Warehouse</label>
-            <input className="input-control" value={grnWh} onChange={(e) => setGrnWh(e.target.value)} />
-          </div>
-        </div>
-
-        <table className="data-table" style={{ marginBottom: 12 }}>
-          <thead>
-            <tr>
-              <th>Item Name</th>
-              <th>Ordered Qty</th>
-              <th>Received Qty</th>
-              <th>Accepted Qty (Stock +)</th>
-              <th>Rejected Qty</th>
-              <th>Damaged Qty</th>
-            </tr>
-          </thead>
-          <tbody>
-            {grnItems.map((it, idx) => (
-              <tr key={idx}>
-                <td>
-                  <strong>{it.item_name}</strong>
-                </td>
-                <td>
-                  {it.ordered_quantity} {it.unit_measure}
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    min="0"
-                    className="input-control"
-                    style={{ width: 78 }}
-                    value={it.received_quantity}
-                    onChange={(e) =>
-                      setGrnItems((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, received_quantity: e.target.value } : x))
-                      )
-                    }
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    min="0"
-                    className="input-control"
-                    style={{ width: 78 }}
-                    value={it.accepted_quantity}
-                    onChange={(e) =>
-                      setGrnItems((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, accepted_quantity: e.target.value } : x))
-                      )
-                    }
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    min="0"
-                    className="input-control"
-                    style={{ width: 70 }}
-                    value={it.rejected_quantity}
-                    onChange={(e) =>
-                      setGrnItems((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, rejected_quantity: e.target.value } : x))
-                      )
-                    }
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    min="0"
-                    className="input-control"
-                    style={{ width: 70 }}
-                    value={it.damaged_quantity}
-                    onChange={(e) =>
-                      setGrnItems((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, damaged_quantity: e.target.value } : x))
-                      )
-                    }
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        <div style={{ display: "flex", gap: 16, alignItems: "center", fontSize: 13 }}>
-          <label>
-            <input
-              type="checkbox"
-              checked={confirmStock}
-              onChange={(e) => setConfirmStock(e.target.checked)}
-            />{" "}
-            Confirm Receipt &amp; Update Stock Automatically
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={isDisputed}
-              onChange={(e) => setIsDisputed(e.target.checked)}
-            />{" "}
-            Mark Delivery Disputed (Damaged / Rejected)
-          </label>
-        </div>
-
-        <div style={{ marginTop: 8 }}>
-          <label className="form-label">Inspection Remarks</label>
-          <textarea
-            className="input-control"
-            rows={2}
-            value={grnRemarks}
-            onChange={(e) => setGrnRemarks(e.target.value)}
-          />
-        </div>
-      </ProcModal>
     </>
   );
 }
