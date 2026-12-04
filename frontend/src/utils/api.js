@@ -47,7 +47,7 @@ export function truncate(str, max = 30) {
 
 export const ROLE_LABELS = {
   ADMIN: "Administrator",
-  ADMIN_LITE: "Admin Lite (Purchase Only)",
+  ADMIN_LITE: "Admin Lite",
   REQUESTER: "Requester (PR & Technical Eval)",
   HOD: "Head of Department (HOD)",
   PROCUREMENT_HEAD: "Procurement Head",
