@@ -87,7 +87,7 @@ export default function ProcApprovalTab({ reloadNonce, onReloadAll, showToast })
                   ({cs.department})
                   <br />
                   <span style={{ fontSize: 12.5 }}>
-                    Recommended Vendor:{" "}
+                    Recommended Supplier:{" "}
                     <strong style={{ color: "#1e3a8a" }}>{cs.recommended_vendor_name}</strong> (
                     {cs.recommended_landed_cost_formatted}) | L1: {cs.lowest_landed_vendor_name} (
                     {cs.lowest_landed_cost_formatted})
@@ -102,6 +102,38 @@ export default function ProcApprovalTab({ reloadNonce, onReloadAll, showToast })
                   View CS PDF
                 </a>
               </div>
+              {(cs.items || []).length > 0 && (
+                <div className="table-responsive" style={{ marginBottom: 10 }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Requested Product / Item</th>
+                        <th>Category</th>
+                        <th>Qty</th>
+                        <th>Est. Unit Price</th>
+                        <th>Est. Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cs.items.map((it, idx) => (
+                        <tr key={it.id || idx}>
+                          <td>
+                            <strong>{it.item_name}</strong>
+                          </td>
+                          <td>{it.category || "-"}</td>
+                          <td>
+                            {it.quantity} {it.unit_measure || "Unit"}
+                          </td>
+                          <td className="amount-text">{it.estimated_unit_price_formatted}</td>
+                          <td className="amount-text">
+                            <strong>{it.estimated_total_formatted}</strong>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <CsMatrixTable
                 quotes={cs.quotations}
                 recommendedVendorId={cs.recommended_vendor_id}
@@ -159,7 +191,7 @@ export default function ProcApprovalTab({ reloadNonce, onReloadAll, showToast })
             <tr>
               <th>CS #</th>
               <th>PR #</th>
-              <th>Recommended Vendor</th>
+              <th>Recommended Supplier</th>
               <th>Decision</th>
               <th>Remarks</th>
               <th>Decided At</th>

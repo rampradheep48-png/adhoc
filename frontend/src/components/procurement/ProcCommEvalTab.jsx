@@ -128,6 +128,82 @@ export default function ProcCommEvalTab({ role, reloadNonce, onReloadAll, showTo
 
   return (
     <>
+      {corrQuoteId && (
+        <section className="form-card" style={{ marginBottom: 18 }}>
+          <div className="form-card-header">
+            <div className="form-card-title">
+              <span>Log Commercial Figure Correction (Quote #{corrQuoteId})</span>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCorrQuoteId(null)}>
+              Cancel
+            </button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 10, marginBottom: 10 }}>
+            <div>
+              <label className="form-label">Revised Discount (&#8377;)</label>
+              <input
+                type="number"
+                step="0.01"
+                className="input-control"
+                placeholder="Leave blank if unchanged"
+                value={corrDisc}
+                onChange={(e) => setCorrDisc(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="form-label">Revised Freight (&#8377;)</label>
+              <input
+                type="number"
+                step="0.01"
+                className="input-control"
+                placeholder="Leave blank if unchanged"
+                value={corrFreight}
+                onChange={(e) => setCorrFreight(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="form-label">Revised GST Amount (&#8377;)</label>
+              <input
+                type="number"
+                step="0.01"
+                className="input-control"
+                placeholder="Leave blank if unchanged"
+                value={corrGst}
+                onChange={(e) => setCorrGst(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="form-label">Revised Payment Terms</label>
+              <input
+                className="input-control"
+                placeholder="Leave blank if unchanged"
+                value={corrPay}
+                onChange={(e) => setCorrPay(e.target.value)}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="form-label">Mandatory Correction Reason *</label>
+            <textarea
+              className="input-control"
+              rows={2}
+              required
+              placeholder="Explain commercial clarification / calculation fix..."
+              value={corrReason}
+              onChange={(e) => setCorrReason(e.target.value)}
+            />
+          </div>
+          <div className="form-actions-row" style={{ marginTop: 10 }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setCorrQuoteId(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={saveCorrection}>
+              Save Correction &amp; Audit Log
+            </button>
+          </div>
+        </section>
+      )}
+
       {queue.map((item) => {
         const r = item.requisition;
         const quotes = item.quotations || [];
@@ -155,11 +231,44 @@ export default function ProcCommEvalTab({ role, reloadNonce, onReloadAll, showTo
               <StatusBadge status={r.status} />
             </div>
 
+            {(r.items || []).length > 0 && (
+              <div className="table-responsive" style={{ marginBottom: 12 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Requested Product / Item</th>
+                      <th>Category</th>
+                      <th>Qty</th>
+                      <th>Est. Unit Price</th>
+                      <th>Est. Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.items.map((it, idx) => (
+                      <tr key={it.id || idx}>
+                        <td>
+                          <strong>{it.item_name}</strong>
+                        </td>
+                        <td>{it.category || "-"}</td>
+                        <td>
+                          {it.quantity} {it.unit_measure || "Unit"}
+                        </td>
+                        <td className="amount-text">{it.estimated_unit_price_formatted}</td>
+                        <td className="amount-text">
+                          <strong>{it.estimated_total_formatted}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             <div className="table-responsive">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Vendor / Quote #</th>
+                    <th>Supplier / Quote #</th>
                     <th>Basic &times; Qty</th>
                     <th>Discount</th>
                     <th>GST &amp; Taxes</th>
@@ -275,81 +384,6 @@ export default function ProcCommEvalTab({ role, reloadNonce, onReloadAll, showTo
           </div>
         );
       })}
-
-      <ProcModal
-        open={Boolean(corrQuoteId)}
-        badge="AUDIT-LOGGED QUOTATION CORRECTION"
-        title={`Log Commercial Figure Correction (Quote #${corrQuoteId})`}
-        subtitle="Original figures are preserved in immutable correction history."
-        wide={false}
-        onClose={() => setCorrQuoteId(null)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setCorrQuoteId(null)}>
-              Cancel
-            </button>
-            <button type="button" className="btn btn-primary" onClick={saveCorrection}>
-              Save Correction &amp; Audit Log
-            </button>
-          </>
-        }
-      >
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
-          <div>
-            <label className="form-label">Revised Discount (&#8377;)</label>
-            <input
-              type="number"
-              step="0.01"
-              className="input-control"
-              placeholder="Leave blank if unchanged"
-              value={corrDisc}
-              onChange={(e) => setCorrDisc(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="form-label">Revised Freight (&#8377;)</label>
-            <input
-              type="number"
-              step="0.01"
-              className="input-control"
-              placeholder="Leave blank if unchanged"
-              value={corrFreight}
-              onChange={(e) => setCorrFreight(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="form-label">Revised GST Amount (&#8377;)</label>
-            <input
-              type="number"
-              step="0.01"
-              className="input-control"
-              placeholder="Leave blank if unchanged"
-              value={corrGst}
-              onChange={(e) => setCorrGst(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="form-label">Revised Payment Terms</label>
-            <input
-              className="input-control"
-              placeholder="Leave blank if unchanged"
-              value={corrPay}
-              onChange={(e) => setCorrPay(e.target.value)}
-            />
-          </div>
-        </div>
-        <div>
-          <label className="form-label">Mandatory Correction Reason *</label>
-          <textarea
-            className="input-control"
-            rows={2}
-            required
-            placeholder="Explain commercial clarification / calculation fix..."
-            value={corrReason}
-            onChange={(e) => setCorrReason(e.target.value)}
-          />
-        </div>
-      </ProcModal>
     </>
   );
 }

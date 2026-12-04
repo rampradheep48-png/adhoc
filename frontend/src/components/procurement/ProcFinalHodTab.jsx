@@ -55,7 +55,7 @@ export default function ProcFinalHodTab({ reloadNonce, onReloadAll, showToast })
     <>
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 700 }}>
-          Final HOD Approval for Selected Vendor (Unlocks PO Creation)
+          Final HOD Approval for Selected Supplier (Unlocks PO Creation)
         </h3>
         {pending.length ? (
           pending.map((cs) => (
@@ -86,7 +86,7 @@ export default function ProcFinalHodTab({ reloadNonce, onReloadAll, showToast })
                   </strong>
                   <br />
                   <span style={{ fontSize: 13 }}>
-                    Selected Vendor:{" "}
+                    Selected Supplier:{" "}
                     <strong style={{ color: "#1e3a8a" }}>{cs.recommended_vendor_name}</strong> | Landed Cost:{" "}
                     <strong>{cs.recommended_landed_cost_formatted}</strong>
                   </span>
@@ -100,6 +100,38 @@ export default function ProcFinalHodTab({ reloadNonce, onReloadAll, showToast })
                   CS PDF
                 </a>
               </div>
+              {(cs.items || []).length > 0 && (
+                <div className="table-responsive" style={{ marginBottom: 10 }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Requested Product / Item</th>
+                        <th>Category</th>
+                        <th>Qty</th>
+                        <th>Est. Unit Price</th>
+                        <th>Est. Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cs.items.map((it, idx) => (
+                        <tr key={it.id || idx}>
+                          <td>
+                            <strong>{it.item_name}</strong>
+                          </td>
+                          <td>{it.category || "-"}</td>
+                          <td>
+                            {it.quantity} {it.unit_measure || "Unit"}
+                          </td>
+                          <td className="amount-text">{it.estimated_unit_price_formatted}</td>
+                          <td className="amount-text">
+                            <strong>{it.estimated_total_formatted}</strong>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <CsMatrixTable
                 quotes={cs.quotations}
                 recommendedVendorId={cs.recommended_vendor_id}
@@ -152,14 +184,14 @@ export default function ProcFinalHodTab({ reloadNonce, onReloadAll, showToast })
 
       <div className="proc-section-card">
         <h4 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>
-          Final HOD Vendor Approval History
+          Final HOD Supplier Approval History
         </h4>
         <table className="data-table">
           <thead>
             <tr>
               <th>CS #</th>
               <th>PR #</th>
-              <th>Selected Vendor</th>
+              <th>Selected Supplier</th>
               <th>Decision</th>
               <th>HOD Remarks</th>
               <th>Timestamp</th>

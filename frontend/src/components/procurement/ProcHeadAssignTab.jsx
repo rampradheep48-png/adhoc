@@ -141,6 +141,212 @@ export default function ProcHeadAssignTab({ reloadNonce, onReloadAll, showToast 
         </div>
       </div>
 
+      <section className="form-card" style={{ marginBottom: 18 }}>
+        <div className="form-card-header">
+          <div className="form-card-title">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="8.5" cy="7" r="4" />
+              <line x1="20" y1="8" x2="20" y2="14" />
+              <line x1="23" y1="11" x2="17" y2="11" />
+            </svg>
+            <span>
+              {modalInfo
+                ? `${modalInfo.isReassign ? "Reassign" : "Assign"} Procurement Officer — PR #${modalInfo.prId}`
+                : "Assign / Reassign Procurement Officer"}
+            </span>
+          </div>
+          {combined.length > 0 && (
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <select
+                className="input-control"
+                style={{ minWidth: 260, fontSize: 13 }}
+                value={modalInfo ? String(modalInfo.prId) : ""}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  if (!id) {
+                    setModalInfo(null);
+                    return;
+                  }
+                  const pr = combined.find((x) => String(x.id) === id);
+                  if (pr) openModal(pr.id, Boolean(pr.assigned_officer_id));
+                }}
+              >
+                <option value="">-- Select HOD-Approved PR --</option>
+                {combined.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.requisition_id} — {r.title} ({r.assigned_officer || "Unassigned"})
+                  </option>
+                ))}
+              </select>
+              {modalInfo && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setModalInfo(null)}>
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {modalInfo ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="form-grid-po">
+              <div className="form-group">
+                <label className="form-label">Select Procurement Officer *</label>
+                <select
+                  className="input-control"
+                  value={officerId}
+                  onChange={(e) => setOfficerId(e.target.value)}
+                >
+                  {officers.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name} (@{o.username}) — Active tasks: {o.active_tasks_count}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {modalInfo.isReassign ? (
+                <div className="form-group" style={{ gridColumn: "span 2" }}>
+                  <label className="form-label">Mandatory Reassignment Reason *</label>
+                  <input
+                    type="text"
+                    className="input-control"
+                    placeholder="Explain why this PR is being reassigned..."
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="form-group">
+                    <label className="form-label">Priority</label>
+                    <select
+                      className="input-control"
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value)}
+                    >
+                      <option>Standard</option>
+                      <option>Urgent</option>
+                      <option>Critical</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Target Completion Date</label>
+                    <input
+                      type="date"
+                      className="input-control"
+                      value={targetDate}
+                      onChange={(e) => setTargetDate(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Assignment Instructions</label>
+              <textarea
+                className="input-control"
+                rows={2}
+                placeholder="Provide sourcing instructions, minimum 3 supplier quotes..."
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+              />
+            </div>
+            <div className="form-actions-row">
+              <button type="button" className="btn btn-secondary" onClick={() => setModalInfo(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={confirmAssign}>
+                {modalInfo.isReassign ? "Confirm Reassignment" : "Assign Officer"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ fontSize: 13, color: "var(--text-muted)", padding: "6px 0" }}>
+            {combined.length
+              ? 'Select an HOD-Approved PR above or click "Assign Officer" / "Reassign Officer" below to configure assignment inline.'
+              : "No HOD-approved PRs awaiting assignment."}
+          </div>
+        )}
+      </section>
+
+      <div className="proc-section-card">
+        <h3 style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 700 }}>
+          Approved Products Ready for Sourcing
+        </h3>
+        {(() => {
+          const sourcingItems = [];
+          combined.forEach((r) => {
+            (r.items || []).forEach((it, idx) => {
+              sourcingItems.push({ key: `${r.id}-${it.id || idx}`, r, it });
+            });
+          });
+          return (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Product / Item</th>
+                    <th>Category</th>
+                    <th>Qty</th>
+                    <th>Est. Total</th>
+                    <th>PR #</th>
+                    <th>Assigned Officer</th>
+                    <th>Assignment Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sourcingItems.length ? (
+                    sourcingItems.map(({ key, r, it }) => {
+                      const isReassign = Boolean(r.assigned_officer_id);
+                      return (
+                        <tr key={key}>
+                          <td>
+                            <strong>{it.item_name}</strong>
+                          </td>
+                          <td>{it.category || "-"}</td>
+                          <td>
+                            {it.quantity} {it.unit_measure || "Unit"}
+                          </td>
+                          <td className="amount-text">
+                            <strong>{it.estimated_total_formatted}</strong>
+                          </td>
+                          <td>
+                            <span className="id-badge">{r.requisition_id}</span>
+                          </td>
+                          <td>
+                            <strong>{r.assigned_officer || "Unassigned"}</strong>
+                          </td>
+                          <td>
+                            <StatusBadge status={r.assignment_status} />
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className={`btn btn-${isReassign ? "secondary" : "primary"} btn-sm`}
+                              onClick={() => openModal(r.id, isReassign)}
+                            >
+                              {isReassign ? "Reassign" : "Assign"}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                        No approved products in queue.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </div>
+
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 700 }}>
           HOD-Approved PRs — Pending Assignment / Reassignment
@@ -249,92 +455,6 @@ export default function ProcHeadAssignTab({ reloadNonce, onReloadAll, showToast 
           </table>
         </div>
       </div>
-
-      <ProcModal
-        open={Boolean(modalInfo)}
-        badge={
-          modalInfo?.isReassign
-            ? "REASSIGN OFFICER (AUDIT LOGGED)"
-            : "MODULE 3: ASSIGN PROCUREMENT OFFICER"
-        }
-        title={modalInfo ? `${modalInfo.isReassign ? "Reassign" : "Assign"} Officer for PR #${modalInfo.prId}` : ""}
-        subtitle="Only the assigned officer sees and handles this requisition in their login."
-        wide={false}
-        onClose={() => setModalInfo(null)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalInfo(null)}>
-              Cancel
-            </button>
-            <button type="button" className="btn btn-primary" onClick={confirmAssign}>
-              {modalInfo?.isReassign ? "Confirm Reassignment" : "Assign Officer"}
-            </button>
-          </>
-        }
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div>
-            <label className="form-label">Select Procurement Officer *</label>
-            <select
-              className="input-control"
-              value={officerId}
-              onChange={(e) => setOfficerId(e.target.value)}
-            >
-              {officers.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name} (@{o.username}) — Active tasks: {o.active_tasks_count}
-                </option>
-              ))}
-            </select>
-          </div>
-          {modalInfo?.isReassign ? (
-            <div>
-              <label className="form-label">Mandatory Reassignment Reason *</label>
-              <textarea
-                className="input-control"
-                rows={2}
-                placeholder="Explain why this PR is being reassigned..."
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </div>
-          ) : (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <div>
-                <label className="form-label">Priority</label>
-                <select
-                  className="input-control"
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value)}
-                >
-                  <option>Standard</option>
-                  <option>Urgent</option>
-                  <option>Critical</option>
-                </select>
-              </div>
-              <div>
-                <label className="form-label">Target Completion Date</label>
-                <input
-                  type="date"
-                  className="input-control"
-                  value={targetDate}
-                  onChange={(e) => setTargetDate(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
-          <div>
-            <label className="form-label">Assignment Instructions</label>
-            <textarea
-              className="input-control"
-              rows={2}
-              placeholder="Provide sourcing instructions, minimum 3 vendor quotes..."
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-            />
-          </div>
-        </div>
-      </ProcModal>
     </>
   );
 }

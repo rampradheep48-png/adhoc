@@ -24,6 +24,7 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
   const [submitting, setSubmitting] = useState(false);
 
   // Search / Filter on GRN Log
+  const [productSearch, setProductSearch] = useState("");
   const [grnSearch, setGrnSearch] = useState("");
   const [grnStatusFilter, setGrnStatusFilter] = useState("");
 
@@ -466,6 +467,121 @@ export default function ProcGrnStockTab({ role, reloadNonce, onReloadAll, showTo
           </form>
         </section>
       )}
+
+      <div className="proc-section-card">
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+            Received Product List
+          </h3>
+          <input
+            type="text"
+            className="input-control"
+            style={{ width: 250 }}
+            placeholder="Filter received products (item, GRN #, PO #, supplier)..."
+            value={productSearch}
+            onChange={(e) => setProductSearch(e.target.value)}
+          />
+        </div>
+        {(() => {
+          const pTerm = productSearch.trim().toLowerCase();
+          const receivedRows = [];
+          grns.forEach((g) => {
+            (g.items || []).forEach((it, idx) => {
+              const row = {
+                key: `${g.id}-${it.id || idx}`,
+                g,
+                item_name: it.item_name || "-",
+                category: it.category || "-",
+                unit_measure: it.unit_measure || "Unit",
+                ordered_quantity: it.ordered_quantity ?? 0,
+                received_quantity: it.received_quantity ?? 0,
+                accepted_quantity: it.accepted_quantity ?? 0,
+                rejected_quantity: it.rejected_quantity ?? 0,
+                damaged_quantity: it.damaged_quantity ?? 0,
+              };
+              if (
+                !pTerm ||
+                row.item_name.toLowerCase().includes(pTerm) ||
+                row.category.toLowerCase().includes(pTerm) ||
+                (g.grn_number || "").toLowerCase().includes(pTerm) ||
+                (g.po_number || "").toLowerCase().includes(pTerm) ||
+                (g.vendor_name || "").toLowerCase().includes(pTerm)
+              ) {
+                receivedRows.push(row);
+              }
+            });
+          });
+          return (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Product / Item Name</th>
+                    <th>Category</th>
+                    <th>Ordered</th>
+                    <th>Received</th>
+                    <th>Accepted</th>
+                    <th>Rejected / Damaged</th>
+                    <th>GRN #</th>
+                    <th>PO #</th>
+                    <th>Supplier</th>
+                    <th>Stock Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receivedRows.length ? (
+                    receivedRows.map((row) => (
+                      <tr key={row.key}>
+                        <td>
+                          <strong>{row.item_name}</strong>
+                        </td>
+                        <td>{row.category}</td>
+                        <td>
+                          {row.ordered_quantity} {row.unit_measure}
+                        </td>
+                        <td>
+                          <strong>{row.received_quantity}</strong>
+                        </td>
+                        <td style={{ color: "#15803d", fontWeight: 700 }}>{row.accepted_quantity}</td>
+                        <td>
+                          Rej: {row.rejected_quantity} / Dmg: {row.damaged_quantity}
+                        </td>
+                        <td>
+                          <span className="id-badge">{row.g.grn_number}</span>
+                        </td>
+                        <td>{row.g.po_number}</td>
+                        <td>{row.g.vendor_name}</td>
+                        <td>
+                          {row.g.stock_updated ? (
+                            <span className="proc-badge proc-badge-green">Stock Updated</span>
+                          ) : (
+                            <StatusBadge status={row.g.inspection_status} />
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={10} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                        No received products found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </div>
 
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>

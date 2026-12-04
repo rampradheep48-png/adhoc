@@ -77,6 +77,10 @@ export default function ProcUsersTab({ reloadNonce, onReloadAll, showToast }) {
         }),
       });
       showToast(out.message, "success");
+      setUName("");
+      setUFirst("");
+      setULast("");
+      setUEmail("");
       setModalOpen(false);
       onReloadAll();
     } catch (e) {
@@ -86,30 +90,105 @@ export default function ProcUsersTab({ reloadNonce, onReloadAll, showToast }) {
 
   return (
     <>
+      <section className="form-card" style={{ marginBottom: 18 }}>
+        <div className="form-card-header">
+          <div className="form-card-title">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="8.5" cy="7" r="4" />
+              <line x1="20" y1="8" x2="20" y2="14" />
+              <line x1="23" y1="11" x2="17" y2="11" />
+            </svg>
+            <span>Create User Account</span>
+          </div>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            createUser();
+          }}
+        >
+          <div className="form-grid-po">
+            <div className="form-group">
+              <label className="form-label">Username *</label>
+              <input
+                className="input-control"
+                placeholder="e.g. john_buyer"
+                value={uName}
+                onChange={(e) => setUName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Password *</label>
+              <input
+                type="password"
+                className="input-control"
+                value={uPass}
+                onChange={(e) => setUPass(e.target.value)}
+                required
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">First Name</label>
+              <input className="input-control" value={uFirst} onChange={(e) => setUFirst(e.target.value)} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Last Name</label>
+              <input className="input-control" value={uLast} onChange={(e) => setULast(e.target.value)} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Email</label>
+              <input className="input-control" value={uEmail} onChange={(e) => setUEmail(e.target.value)} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Role</label>
+              <select className="input-control" value={uRole} onChange={(e) => setURole(e.target.value)}>
+                {roles.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Department</label>
+              <input className="input-control" value={uDept} onChange={(e) => setUDept(e.target.value)} />
+            </div>
+          </div>
+          <div className="form-actions-row">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setUName("");
+                setUPass("pass1234");
+                setUFirst("");
+                setULast("");
+                setUEmail("");
+                setURole(roles[0] || "REQUESTER");
+                setUDept("Engineering");
+              }}
+            >
+              Clear Form
+            </button>
+            <button type="submit" className="btn btn-primary">
+              Create User
+            </button>
+          </div>
+        </form>
+      </section>
+
       <div className="proc-section-card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Admin User &amp; Role Management</h3>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+              User Accounts &amp; Role Management ({users.length})
+            </h3>
             <span style={{ fontSize: 12, color: "var(--text-sub)" }}>
               Manage RBAC roles across Admin, Admin Lite, Requester, HOD, Procurement Head, Officer, Accountant &amp; Store.
             </span>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => {
-              setUName("");
-              setUPass("pass1234");
-              setUFirst("");
-              setULast("");
-              setUEmail("");
-              setURole(roles[0] || "REQUESTER");
-              setUDept("Engineering");
-              setModalOpen(true);
-            }}
-          >
-            + Create User
-          </button>
         </div>
 
         <table className="data-table">
@@ -170,61 +249,6 @@ export default function ProcUsersTab({ reloadNonce, onReloadAll, showToast }) {
           </tbody>
         </table>
       </div>
-
-      <ProcModal
-        open={modalOpen}
-        badge="ADMIN USER CREATION"
-        title="Create User Account"
-        wide={false}
-        onClose={() => setModalOpen(false)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
-              Cancel
-            </button>
-            <button type="button" className="btn btn-primary" onClick={createUser}>
-              Create User
-            </button>
-          </>
-        }
-      >
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <div>
-            <label className="form-label">Username *</label>
-            <input className="input-control" value={uName} onChange={(e) => setUName(e.target.value)} required />
-          </div>
-          <div>
-            <label className="form-label">Password *</label>
-            <input type="password" className="input-control" value={uPass} onChange={(e) => setUPass(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">First Name</label>
-            <input className="input-control" value={uFirst} onChange={(e) => setUFirst(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Last Name</label>
-            <input className="input-control" value={uLast} onChange={(e) => setULast(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Email</label>
-            <input className="input-control" value={uEmail} onChange={(e) => setUEmail(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Role</label>
-            <select className="input-control" value={uRole} onChange={(e) => setURole(e.target.value)}>
-              {roles.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="form-label">Department</label>
-            <input className="input-control" value={uDept} onChange={(e) => setUDept(e.target.value)} />
-          </div>
-        </div>
-      </ProcModal>
     </>
   );
 }

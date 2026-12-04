@@ -59,6 +59,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
 
   // HOD-approved PR -> PO Modal State
   const [poModalReq, setPoModalReq] = useState(null);
+  const [productSearch, setProductSearch] = useState("");
   const [poSearch, setPoSearch] = useState("");
   const [poStatusFilter, setPoStatusFilter] = useState("");
   const [poDue, setPoDue] = useState("");
@@ -631,6 +632,124 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
           )}
         </section>
       )}
+
+      <div className="proc-section-card">
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+            Ordered Product List
+          </h3>
+          <input
+            type="text"
+            className="input-control"
+            style={{ width: 250 }}
+            placeholder="Filter ordered products (item, category, PO #, supplier)..."
+            value={productSearch}
+            onChange={(e) => setProductSearch(e.target.value)}
+          />
+        </div>
+        {(() => {
+          const pTerm = productSearch.trim().toLowerCase();
+          const orderedItems = [];
+          pos.forEach((p) => {
+            (p.items || []).forEach((it, idx) => {
+              const row = {
+                key: `${p.id}-${it.id || idx}`,
+                po: p,
+                item_name: it.item_name || "-",
+                category: it.category || "-",
+                quantity: it.quantity ?? 0,
+                unit_measure: it.unit_measure || "Unit",
+                unit_price_formatted: it.unit_price_formatted || formatCurrency(it.unit_price || 0),
+                line_total_formatted: it.line_total_formatted || formatCurrency(it.line_total || 0),
+                specifications: it.specifications || "-",
+              };
+              if (
+                !pTerm ||
+                row.item_name.toLowerCase().includes(pTerm) ||
+                row.category.toLowerCase().includes(pTerm) ||
+                (p.po_number || "").toLowerCase().includes(pTerm) ||
+                (p.vendor_name || "").toLowerCase().includes(pTerm)
+              ) {
+                orderedItems.push(row);
+              }
+            });
+          });
+          return (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Product / Item Name</th>
+                    <th>Category</th>
+                    <th>Qty</th>
+                    <th>Unit Price</th>
+                    <th>Line Total</th>
+                    <th>Specs</th>
+                    <th>PO #</th>
+                    <th>Supplier</th>
+                    <th>Status</th>
+                    <th>PO PDF</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orderedItems.length ? (
+                    orderedItems.map((row) => (
+                      <tr key={row.key}>
+                        <td>
+                          <strong>{row.item_name}</strong>
+                        </td>
+                        <td>{row.category}</td>
+                        <td>
+                          <strong>{row.quantity}</strong> {row.unit_measure}
+                        </td>
+                        <td className="amount-text">{row.unit_price_formatted}</td>
+                        <td className="amount-text">
+                          <strong>{row.line_total_formatted}</strong>
+                        </td>
+                        <td style={{ fontSize: 11.5, color: "var(--text-muted)", maxWidth: 180 }}>
+                          {row.specifications}
+                        </td>
+                        <td>
+                          <span className="id-badge">{row.po.po_number}</span>
+                        </td>
+                        <td>{row.po.vendor_name}</td>
+                        <td>
+                          <StatusBadge status={row.po.status} />
+                        </td>
+                        <td>
+                          <a
+                            className="btn btn-secondary btn-sm"
+                            href={`${API_BASE}/api/procurement/purchase-orders/${row.po.id}/pdf/`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            PO PDF
+                          </a>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={10} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                        No ordered products found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </div>
 
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>

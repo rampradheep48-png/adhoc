@@ -88,6 +88,176 @@ export default function ProcCsTab({ role, reloadNonce, onReloadAll, showToast })
 
   return (
     <>
+      <section className="form-card" style={{ marginBottom: 18 }}>
+        <div className="form-card-header" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div className="form-card-title">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <line x1="8" y1="13" x2="16" y2="13" />
+              <line x1="8" y1="17" x2="16" y2="17" />
+            </svg>
+            <span>
+              {prepModal
+                ? `Prepare Comparative Statement — ${prepModal.req.requisition_id} (${prepModal.req.title})`
+                : "Prepare Comparative Statement (CS)"}
+            </span>
+          </div>
+          {canPrepare && ready.length > 0 && (
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <select
+                className="input-control"
+                style={{ minWidth: 250, fontSize: 13 }}
+                value={prepModal ? String(prepModal.req.id) : ""}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  if (id) openPrepareModal(Number(id));
+                  else setPrepModal(null);
+                }}
+              >
+                <option value="">-- Select PR Ready for CS --</option>
+                {ready.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.requisition_id} — {r.title}
+                  </option>
+                ))}
+              </select>
+              {prepModal && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPrepModal(null)}>
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {prepModal ? (
+          <div>
+            <CsMatrixTable quotes={prepModal.allQuotes} lowestVendorId={prepModal.l1VendorId} />
+            <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+              <div>
+                <label className="form-label">Recommend Compliant Supplier * (Not auto-selected)</label>
+                <select
+                  className="input-control"
+                  value={recVendorId}
+                  onChange={(e) => setRecVendorId(e.target.value)}
+                >
+                  <option value="">-- Explicitly Select Recommended Supplier --</option>
+                  {prepModal.compliant.map((q) => (
+                    <option key={q.id} value={q.vendor_id}>
+                      {q.vendor_name} — {q.total_landed_cost_formatted}{" "}
+                      {q.vendor_id === prepModal.l1VendorId ? "(Lowest L1)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="form-label">Mandatory Selection Justification *</label>
+                <textarea
+                  className="input-control"
+                  rows={2}
+                  placeholder="Justify selection on cost, quality, SLA, delivery timeline, and compliance..."
+                  value={justification}
+                  onChange={(e) => setJustification(e.target.value)}
+                />
+              </div>
+              <div className="form-actions-row">
+                <button type="button" className="btn btn-secondary" onClick={() => setPrepModal(null)}>
+                  Cancel
+                </button>
+                <button type="button" className="btn btn-primary" onClick={submitCs}>
+                  Generate CS &amp; Forward to Procurement Head
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div style={{ fontSize: 13, color: "var(--text-muted)", padding: "6px 0" }}>
+            {ready.length
+              ? 'Select a PR ready for Comparative Statement above (or click "Prepare Comparative Statement" below) to compare offers and recommend a supplier inline.'
+              : "No PRs currently awaiting Comparative Statement preparation."}
+          </div>
+        )}
+      </section>
+
+      <div className="proc-section-card">
+        <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>
+          Products in Comparative Statement Evaluation
+        </h3>
+        {(() => {
+          const csProducts = [];
+          ready.forEach((r) => {
+            (r.items || []).forEach((it, idx) => {
+              csProducts.push({
+                key: `ready-${r.id}-${it.id || idx}`,
+                pr_number: r.requisition_id,
+                cs_label: "Pending CS",
+                vendor: "Awaiting Selection",
+                it,
+              });
+            });
+          });
+          statements.forEach((cs) => {
+            (cs.items || []).forEach((it, idx) => {
+              csProducts.push({
+                key: `cs-${cs.id}-${it.id || idx}`,
+                pr_number: cs.pr_number,
+                cs_label: cs.cs_number,
+                vendor: cs.recommended_vendor_name || "-",
+                it,
+              });
+            });
+          });
+          return (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Product / Item</th>
+                    <th>Category</th>
+                    <th>Qty</th>
+                    <th>Est. Unit Price</th>
+                    <th>Est. Total</th>
+                    <th>PR #</th>
+                    <th>CS #</th>
+                    <th>Recommended Supplier</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {csProducts.length ? (
+                    csProducts.map((row) => (
+                      <tr key={row.key}>
+                        <td>
+                          <strong>{row.it.item_name}</strong>
+                        </td>
+                        <td>{row.it.category || "-"}</td>
+                        <td>
+                          {row.it.quantity} {row.it.unit_measure || "Unit"}
+                        </td>
+                        <td className="amount-text">{row.it.estimated_unit_price_formatted}</td>
+                        <td className="amount-text">
+                          <strong>{row.it.estimated_total_formatted}</strong>
+                        </td>
+                        <td>
+                          <span className="id-badge">{row.pr_number}</span>
+                        </td>
+                        <td>{row.cs_label}</td>
+                        <td>{row.vendor}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                        No products in Comparative Statement stage yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </div>
+
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>
           Requisitions Ready for Comparative Statement (CS)
@@ -205,58 +375,6 @@ export default function ProcCsTab({ role, reloadNonce, onReloadAll, showToast })
           </div>
         </div>
       ))}
-
-      <ProcModal
-        open={Boolean(prepModal)}
-        badge="MODULE 7: COMPARATIVE STATEMENT GENERATION"
-        title={prepModal ? `Prepare CS — ${prepModal.req.requisition_id} (${prepModal.req.title})` : ""}
-        subtitle="L1 Lowest Cost is highlighted for visibility only. Choose recommended vendor explicitly with justification."
-        onClose={() => setPrepModal(null)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setPrepModal(null)}>
-              Cancel
-            </button>
-            <button type="button" className="btn btn-primary" onClick={submitCs}>
-              Generate CS &amp; Forward to Procurement Head
-            </button>
-          </>
-        }
-      >
-        {prepModal && (
-          <>
-            <CsMatrixTable quotes={prepModal.allQuotes} lowestVendorId={prepModal.l1VendorId} />
-            <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-              <div>
-                <label className="form-label">Recommend Compliant Vendor * (Not auto-selected)</label>
-                <select
-                  className="input-control"
-                  value={recVendorId}
-                  onChange={(e) => setRecVendorId(e.target.value)}
-                >
-                  <option value="">-- Explicitly Select Recommended Vendor --</option>
-                  {prepModal.compliant.map((q) => (
-                    <option key={q.id} value={q.vendor_id}>
-                      {q.vendor_name} — {q.total_landed_cost_formatted}{" "}
-                      {q.vendor_id === prepModal.l1VendorId ? "(Lowest L1)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="form-label">Mandatory Selection Justification *</label>
-                <textarea
-                  className="input-control"
-                  rows={3}
-                  placeholder="Justify selection on cost, quality, SLA, delivery timeline, and compliance..."
-                  value={justification}
-                  onChange={(e) => setJustification(e.target.value)}
-                />
-              </div>
-            </div>
-          </>
-        )}
-      </ProcModal>
     </>
   );
 }

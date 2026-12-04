@@ -119,6 +119,8 @@ export default function PurchaseOrderTab({
   const pendingCount = purchaseOrders.filter((p) => p.status === "Pending").length;
   const approvedCount = purchaseOrders.filter((p) => p.status === "Approved").length;
 
+  const [productSearch, setProductSearch] = useState("");
+
   const hasVendorInfo =
     (vendorSelect && vendorSelect !== "__custom__") || customVendor.trim().length > 0;
   const hasValidItemInfo = lineItems.some(
@@ -982,6 +984,128 @@ export default function PurchaseOrderTab({
             </button>
           </div>
         </form>
+      </section>
+
+      <section className="form-card" style={{ marginBottom: 18 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <div className="form-card-title" style={{ margin: 0 }}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+            <span>Ordered Product List</span>
+          </div>
+          <input
+            type="text"
+            className="input-control"
+            style={{ width: 260 }}
+            placeholder="Filter ordered products (product, type, PO #, supplier)..."
+            value={productSearch}
+            onChange={(e) => setProductSearch(e.target.value)}
+          />
+        </div>
+        {(() => {
+          const pTerm = productSearch.trim().toLowerCase();
+          const orderedProducts = [];
+          purchaseOrders.forEach((po) => {
+            (po.items || []).forEach((it, idx) => {
+              const row = {
+                key: `${po.id}-${it.id || idx}`,
+                po,
+                product_name: it.product_name || "-",
+                product_type: it.product_type || "-",
+                quantity: it.quantity ?? 0,
+                unit_price: it.unit_price ?? 0,
+                discount_percent: it.discount_percent ?? 0,
+                line_total: it.line_total ?? 0,
+              };
+              if (
+                !pTerm ||
+                row.product_name.toLowerCase().includes(pTerm) ||
+                row.product_type.toLowerCase().includes(pTerm) ||
+                (po.po_number || "").toLowerCase().includes(pTerm) ||
+                (po.vendor_name || "").toLowerCase().includes(pTerm)
+              ) {
+                orderedProducts.push(row);
+              }
+            });
+          });
+          return (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Product Name</th>
+                    <th>Type / Category</th>
+                    <th>Qty</th>
+                    <th>Unit Price</th>
+                    <th>Discount</th>
+                    <th>Line Total</th>
+                    <th>PO #</th>
+                    <th>Supplier</th>
+                    <th>Order Date</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: "right" }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orderedProducts.length ? (
+                    orderedProducts.map((row) => (
+                      <tr key={row.key}>
+                        <td>
+                          <strong>{row.product_name}</strong>
+                        </td>
+                        <td>{row.product_type}</td>
+                        <td>
+                          <strong>{row.quantity}</strong>
+                        </td>
+                        <td className="amount-text">{formatCurrency(row.unit_price)}</td>
+                        <td>{row.discount_percent ? `${row.discount_percent}%` : "-"}</td>
+                        <td className="amount-text">
+                          <strong>{formatCurrency(row.line_total)}</strong>
+                        </td>
+                        <td>
+                          <span className="id-badge">{row.po.po_number}</span>
+                        </td>
+                        <td>{row.po.vendor_name}</td>
+                        <td>{row.po.order_date}</td>
+                        <td>
+                          <span className={`badge-status ${row.po.status}`}>{row.po.status}</span>
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: "4px 8px", fontSize: 12 }}
+                            onClick={() => setModalPo(row.po)}
+                          >
+                            View PO
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={11} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                        No ordered products match the current filter.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
       </section>
 
       <div className="controls-bar">

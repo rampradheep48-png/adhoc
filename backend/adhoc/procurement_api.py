@@ -444,6 +444,19 @@ def serialize_cs(cs: ComparativeStatement) -> dict:
         "recommended_landed_cost_formatted": format_inr(cs.recommended_landed_cost),
         "selection_justification": cs.selection_justification,
         "comparison_notes": cs.comparison_notes,
+        "items": [
+            {
+                "id": it.id,
+                "item_name": it.item_name,
+                "category": it.category,
+                "quantity": it.quantity,
+                "unit_measure": it.unit_measure,
+                "estimated_unit_price_formatted": format_inr(it.estimated_unit_price),
+                "estimated_total_formatted": format_inr(it.estimated_total),
+                "specifications": it.specifications,
+            }
+            for it in req.items.all()
+        ],
         "prepared_by": (cs.prepared_by.get_full_name() or cs.prepared_by.username) if cs.prepared_by else None,
         "prepared_at": cs.prepared_at.strftime("%Y-%m-%d %H:%M") if cs.prepared_at else "",
         "procurement_head_status": cs.procurement_head_status,
@@ -1135,7 +1148,7 @@ def api_hod_pending(request):
     qs = PurchaseRequisition.objects.filter(
         status__in=["Pending HOD Approval", "Pending Dept Approval"],
         hod_approval_status="Pending",
-    ).select_related("selected_vendor", "requester_user").order_by("-id")
+    ).select_related("selected_vendor", "requester_user").prefetch_related("items").order_by("-id")
 
     profile = getattr(request.user, "profile", None)
     if role == "HOD" and profile and profile.department:
@@ -1167,7 +1180,7 @@ def api_hod_pending(request):
 @role_required("HOD", "ADMIN")
 def api_hod_approved(request):
     role = get_user_role(request.user)
-    qs = PurchaseRequisition.objects.filter(hod_approval_status="Approved").order_by("-hod_decision_date", "-id")
+    qs = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("selected_vendor", "requester_user").prefetch_related("items").order_by("-hod_decision_date", "-id")
     profile = getattr(request.user, "profile", None)
     if role == "HOD" and profile and profile.department:
         qs = qs.filter(Q(department__iexact=profile.department) | Q(department=""))
@@ -1300,7 +1313,7 @@ def api_hod_clarify(request, pk):
 @csrf_exempt
 @role_required("PROCUREMENT_HEAD", "ADMIN")
 def api_head_approved_prs(request):
-    hod_approved = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("assigned_officer", "selected_vendor")
+    hod_approved = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("assigned_officer", "selected_vendor", "requester_user").prefetch_related("items")
     unassigned_qs = hod_approved.filter(Q(assigned_officer__isnull=True) | Q(assignment_status__in=["Unassigned", "Reassigned"]))
     assigned_qs = hod_approved.filter(assigned_officer__isnull=False, assignment_status="Assigned")
 
@@ -1471,7 +1484,7 @@ def api_reassign_officer(request):
 @role_required("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ADMIN")
 def api_officer_my_assignments(request):
     role = get_user_role(request.user)
-    qs = PurchaseRequisition.objects.filter(hod_approval_status="Approved", assigned_officer__isnull=False).select_related("selected_vendor", "assigned_officer").order_by("-id")
+    qs = PurchaseRequisition.objects.filter(hod_approval_status="Approved", assigned_officer__isnull=False).select_related("selected_vendor", "assigned_officer").prefetch_related("items").order_by("-id")
     if role == "PROCUREMENT_OFFICER":
         qs = qs.filter(assigned_officer=request.user)
 
@@ -1516,6 +1529,19 @@ def api_officer_my_assignments(request):
             "can_start_rfq": rfq is None,
             "can_prepare_cs": r.status == "Comparative Statement Pending",
             "can_create_po": r.final_hod_approval_status == "Approved" and not hasattr(r, "procurement_po"),
+            "items": [
+                {
+                    "id": it.id,
+                    "item_name": it.item_name,
+                    "category": it.category,
+                    "quantity": it.quantity,
+                    "unit_measure": it.unit_measure,
+                    "estimated_unit_price_formatted": format_inr(it.estimated_unit_price),
+                    "estimated_total_formatted": format_inr(it.estimated_total),
+                    "specifications": it.specifications,
+                }
+                for it in r.items.all()
+            ],
         })
 
     return JsonResponse({
@@ -1537,7 +1563,7 @@ def api_rfqs_list_create(request):
     role = get_user_role(request.user)
     if request.method == "GET":
         req_id = request.GET.get("requisition_id")
-        qs = RFQ.objects.all().select_related("requisition", "created_by").order_by("-id")
+        qs = RFQ.objects.all().select_related("requisition", "created_by").prefetch_related("invited_vendors__vendor", "quotations__vendor", "requisition__items").order_by("-id")
         if role == "PROCUREMENT_OFFICER":
             qs = qs.filter(requisition__assigned_officer=request.user)
         if req_id:

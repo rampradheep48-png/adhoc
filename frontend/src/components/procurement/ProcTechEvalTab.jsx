@@ -135,11 +135,44 @@ export default function ProcTechEvalTab({ role, reloadNonce, onReloadAll, showTo
               </div>
             </div>
 
+            <div className="table-responsive" style={{ marginBottom: 12 }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Requested Product / Item</th>
+                    <th>Category</th>
+                    <th>Qty</th>
+                    <th>Est. Unit Price</th>
+                    <th>Est. Total</th>
+                    <th>Specs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(r.items || []).map((it, idx) => (
+                    <tr key={it.id || idx}>
+                      <td>
+                        <strong>{it.item_name}</strong>
+                      </td>
+                      <td>{it.category || "-"}</td>
+                      <td>
+                        {it.quantity} {it.unit_measure || "Unit"}
+                      </td>
+                      <td className="amount-text">{it.estimated_unit_price_formatted}</td>
+                      <td className="amount-text">
+                        <strong>{it.estimated_total_formatted}</strong>
+                      </td>
+                      <td style={{ fontSize: 11.5 }}>{it.specifications || "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
             <div className="table-responsive">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Vendor / Quote #</th>
+                    <th>Supplier / Quote #</th>
                     <th>Offered Brand &amp; Specs</th>
                     <th>Quote PDF</th>
                     <th>Spec / Quality / Performance</th>

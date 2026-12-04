@@ -18,6 +18,7 @@ export default function GoodsReceivedTab({ active, allPurchaseOrders, refreshTri
   const [loadError, setLoadError] = useState("");
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [productSearch, setProductSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
 
   const [grnNumber, setGrnNumber] = useState("");
@@ -603,6 +604,130 @@ export default function GoodsReceivedTab({ active, allPurchaseOrders, refreshTri
             </button>
           </div>
         </form>
+      </section>
+
+      <section className="form-card" style={{ marginBottom: 18 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <div className="form-card-title" style={{ margin: 0 }}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="21 8 21 21 3 21 3 8" />
+              <rect x="1" y="3" width="22" height="5" />
+            </svg>
+            <span>Received Product List</span>
+          </div>
+          <input
+            type="text"
+            className="input-control"
+            style={{ width: 260 }}
+            placeholder="Filter received products (product, GRN #, PO #, supplier)..."
+            value={productSearch}
+            onChange={(e) => setProductSearch(e.target.value)}
+          />
+        </div>
+        {(() => {
+          const pTerm = productSearch.trim().toLowerCase();
+          const receivedProducts = [];
+          receipts.forEach((r) => {
+            (r.items || []).forEach((it, idx) => {
+              const row = {
+                key: `${r.id}-${it.id || idx}`,
+                r,
+                product_name: it.product_name || "-",
+                ordered_quantity: it.ordered_quantity ?? 0,
+                received_quantity: it.received_quantity ?? 0,
+                accepted_quantity: it.accepted_quantity ?? 0,
+                rejected_quantity: it.rejected_quantity ?? 0,
+                condition: it.condition || "Good",
+              };
+              if (
+                !pTerm ||
+                row.product_name.toLowerCase().includes(pTerm) ||
+                (r.grn_number || "").toLowerCase().includes(pTerm) ||
+                (r.po_number || "").toLowerCase().includes(pTerm) ||
+                (r.vendor_name || "").toLowerCase().includes(pTerm)
+              ) {
+                receivedProducts.push(row);
+              }
+            });
+          });
+          return (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Product Name</th>
+                    <th>Ordered Qty</th>
+                    <th>Received Qty</th>
+                    <th>Accepted Qty</th>
+                    <th>Rejected Qty</th>
+                    <th>Condition</th>
+                    <th>GRN #</th>
+                    <th>PO #</th>
+                    <th>Supplier</th>
+                    <th>Date Received</th>
+                    <th>QC Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receivedProducts.length ? (
+                    receivedProducts.map((row) => (
+                      <tr key={row.key}>
+                        <td>
+                          <strong>{row.product_name}</strong>
+                        </td>
+                        <td>{row.ordered_quantity}</td>
+                        <td>
+                          <strong>{row.received_quantity}</strong>
+                        </td>
+                        <td style={{ color: "#15803d", fontWeight: 700 }}>{row.accepted_quantity}</td>
+                        <td style={{ color: row.rejected_quantity > 0 ? "#b91c1c" : "var(--text-muted)" }}>
+                          {row.rejected_quantity}
+                        </td>
+                        <td>{row.condition}</td>
+                        <td>
+                          <span className="id-badge">{row.r.grn_number}</span>
+                        </td>
+                        <td>{row.r.po_number || "N/A"}</td>
+                        <td>{row.r.vendor_name}</td>
+                        <td>{row.r.received_date || "-"}</td>
+                        <td>
+                          <span
+                            className={`status-badge ${
+                              row.r.qc_status === "Accepted"
+                                ? "status-approved"
+                                : row.r.qc_status === "Partial"
+                                ? "status-pending"
+                                : row.r.qc_status === "Rejected"
+                                ? "status-cancelled"
+                                : "status-draft"
+                            }`}
+                          >
+                            {row.r.qc_status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={11} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                        No received products match the current filter.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
       </section>
 
       <div className="search-filter-bar">
