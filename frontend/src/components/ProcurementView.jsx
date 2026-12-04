@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch, getRoleCode } from "../utils/api";
-import ProcDashboardTab from "./procurement/ProcDashboardTab";
 import ProcRequisitionsTab, { PrDetailModal, PrFormModal } from "./procurement/ProcRequisitionsTab";
 import ProcHodTab from "./procurement/ProcHodTab";
 import ProcHeadAssignTab from "./procurement/ProcHeadAssignTab";
@@ -18,7 +17,6 @@ import ProcAuditTab from "./procurement/ProcAuditTab";
 import ProcUsersTab from "./procurement/ProcUsersTab";
 
 export const PROCUREMENT_TABS = [
-  { id: "dashboard", label: "Dashboard & Reports", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT", "STORE_USER", "FINANCE", "LEGAL"] },
   { id: "requisitions", label: "Purchase Requisitions", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT"] },
   { id: "hod", label: "HOD PR Approval", roles: ["ADMIN", "HOD"] },
   { id: "head", label: "Procurement Team & Assign", roles: ["ADMIN", "PROCUREMENT_HEAD"] },
@@ -51,7 +49,7 @@ export default function ProcurementView({
     [role]
   );
 
-  const [activeTab, setActiveTab] = useState("dashboard");
+  const [activeTab, setActiveTab] = useState("requisitions");
   const [dashboard, setDashboard] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -69,7 +67,7 @@ export default function ProcurementView({
 
   useEffect(() => {
     if (!visibleTabs.some((t) => t.id === activeTab)) {
-      setActiveTab(visibleTabs[0] ? visibleTabs[0].id : "dashboard");
+      setActiveTab(visibleTabs[0] ? visibleTabs[0].id : "requisitions");
     }
   }, [visibleTabs, activeTab]);
 
@@ -205,7 +203,6 @@ export default function ProcurementView({
       </div>
 
       <div id="procWorkspaceHost">
-        {activeTab === "dashboard" && <ProcDashboardTab role={role} dashboard={dashboard} />}
         {activeTab === "requisitions" && (
           <ProcRequisitionsTab
             role={role}
