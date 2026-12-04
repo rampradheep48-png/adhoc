@@ -479,7 +479,7 @@ export default function AccountingView({ active, refreshTrigger, showToast }) {
         <table className="data-table">
           <thead>
             <tr>
-              <th style={{ width: "18%" }}>Seller / Company</th>
+              <th style={{ width: "18%" }}>Supplier</th>
               <th style={{ width: "16%" }}>1. What We Ordered</th>
               <th style={{ width: "16%" }}>2. What We Received</th>
               <th style={{ width: "14%" }}>3. Invoiced Amount</th>

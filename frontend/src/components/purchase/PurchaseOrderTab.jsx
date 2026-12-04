@@ -304,7 +304,7 @@ export default function PurchaseOrderTab({
     }
 
     if (!vendorName) {
-      showToast("Please choose or enter a Seller / Supplier Company.", "error");
+      showToast("Please choose or enter a Supplier.", "error");
       return;
     }
 
@@ -471,9 +471,9 @@ export default function PurchaseOrderTab({
           <div className="po-section-header">
             <div className="po-section-badge">1</div>
             <div>
-              <h4 className="po-section-title">Supplier / Seller &amp; Company Details</h4>
+              <h4 className="po-section-title">Supplier &amp; Company Details</h4>
               <p className="po-section-subtitle">
-                Seller information, registered company details, date of purchase, and inquiries
+                Supplier information, registered company details, date of purchase, and inquiries
               </p>
             </div>
           </div>
@@ -501,7 +501,7 @@ export default function PurchaseOrderTab({
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                   <circle cx="12" cy="7" r="4" />
                 </svg>
-                <span>Seller / Supplier Company</span>
+                <span>Supplier</span>
               </label>
               <select
                 id="fPoVendorSelect"
@@ -1023,7 +1023,7 @@ export default function PurchaseOrderTab({
           <thead>
             <tr>
               <th style={{ width: 130 }}>PO Number</th>
-              <th style={{ width: "22%" }}>Seller / Supplier</th>
+              <th style={{ width: "22%" }}>Supplier</th>
               <th style={{ width: 110 }}>Purchase Date</th>
               <th>Products Ordered</th>
               <th style={{ width: 110 }}>Discount</th>

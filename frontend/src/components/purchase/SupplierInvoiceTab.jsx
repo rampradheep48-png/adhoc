@@ -446,7 +446,7 @@ export default function SupplierInvoiceTab({ active, allPurchaseOrders, refreshT
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                   <circle cx="12" cy="7" r="4" />
                 </svg>
-                <span>Seller / Supplier Company</span>
+                <span>Supplier</span>
               </label>
               <input
                 type="text"
@@ -781,7 +781,7 @@ export default function SupplierInvoiceTab({ active, allPurchaseOrders, refreshT
             <tr>
               <th style={{ width: 130 }}>Invoice Number</th>
               <th style={{ width: 110 }}>PO Reference</th>
-              <th style={{ width: "18%" }}>Seller / Supplier</th>
+              <th style={{ width: "18%" }}>Supplier</th>
               <th style={{ width: 100 }}>Invoice Date</th>
               <th style={{ width: 100 }}>Due Date</th>
               <th style={{ width: 100 }}>Quantity</th>

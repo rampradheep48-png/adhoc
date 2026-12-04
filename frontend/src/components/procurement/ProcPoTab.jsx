@@ -273,7 +273,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
             <form onSubmit={submitDirectOrder}>
               <div className="form-grid-po">
                 <div className="form-group">
-                  <label className="form-label">Supplier / Vendor *</label>
+                  <label className="form-label">Supplier *</label>
                   <select
                     className="input-control"
                     value={vendorSelect}

@@ -9,6 +9,7 @@ const DEPARTMENTS = [
   "Sales",
   "Operations",
   "Product",
+  "Procurement",
 ];
 
 export default function EmployeesView({ active, refreshTrigger, showToast }) {

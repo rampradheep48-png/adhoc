@@ -57,12 +57,15 @@ export default function LoginScreen({ visible, onLoginSuccess, showToast }) {
               type="text"
               id="loginUser"
               className="input-control"
-              placeholder="adhoc_owner"
+              placeholder="Admin lite"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
               autoFocus
             />
+            <p style={{ fontSize: 12, color: "var(--text-sub)", marginTop: 6 }}>
+              Use the Admin Lite account username.
+            </p>
           </div>
 
           <div className="form-group">
@@ -73,7 +76,7 @@ export default function LoginScreen({ visible, onLoginSuccess, showToast }) {
               type="password"
               id="loginPass"
               className="input-control"
-              placeholder="Enter your password"
+              placeholder="Enter the password assigned to this account"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required

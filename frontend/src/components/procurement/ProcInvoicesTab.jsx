@@ -422,7 +422,7 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
               </div>
 
               <div className="form-group">
-                <label className="form-label">Supplier / Vendor Name *</label>
+                <label className="form-label">Supplier Name *</label>
                 <input
                   type="text"
                   className={`input-control ${hlCls("suppName")}`}

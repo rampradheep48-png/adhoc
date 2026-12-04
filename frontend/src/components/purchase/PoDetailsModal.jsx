@@ -52,11 +52,11 @@ export default function PoDetailsModal({ po, onClose, onEdit }) {
 
         <div className="modal-body" id="modalPoBody">
           <div className="modal-section">
-            <div className="modal-section-title">Supplier / Seller Information</div>
+            <div className="modal-section-title">Supplier Information</div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 12 }}>
               <div className="modal-info-box">
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", marginBottom: 4 }}>
-                  Seller / Vendor Name
+                  Supplier Name
                 </div>
                 <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-main)" }}>{po.vendor_name}</div>
                 <div style={{ marginTop: 6, fontSize: 12.5, color: "var(--text-sub)" }}>

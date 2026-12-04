@@ -339,7 +339,7 @@ export default function GoodsReceivedTab({ active, allPurchaseOrders, refreshTri
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                   <circle cx="12" cy="7" r="4" />
                 </svg>
-                <span>Seller / Supplier Company</span>
+                <span>Supplier</span>
               </label>
               <input
                 type="text"
@@ -644,7 +644,7 @@ export default function GoodsReceivedTab({ active, allPurchaseOrders, refreshTri
             <tr>
               <th style={{ width: 130 }}>GRN Number</th>
               <th style={{ width: 120 }}>PO Reference</th>
-              <th style={{ width: "20%" }}>Seller / Supplier</th>
+              <th style={{ width: "20%" }}>Supplier</th>
               <th style={{ width: 105 }}>Date Received</th>
               <th style={{ width: 135 }}>Quantity</th>
               <th>Received By &amp; Bay</th>
