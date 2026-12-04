@@ -2486,20 +2486,226 @@ def api_final_hod_decide(request, pk):
 @role_required("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "STORE_USER", "ADMIN")
 def api_proc_pos_list(request):
     role = get_user_role(request.user)
-    pos = ProcurementPO.objects.select_related("requisition", "vendor", "approved_quotation").all().order_by("-id")
-    ready_prs = PurchaseRequisition.objects.filter(final_hod_approval_status="Approved", status="Ready for PO").filter(procurement_po__isnull=True).order_by("-id")
+    if request.method == "GET":
+        pos = ProcurementPO.objects.select_related("requisition", "vendor", "approved_quotation").all().order_by("-id")
+        ready_prs = PurchaseRequisition.objects.filter(final_hod_approval_status="Approved", status="Ready for PO").filter(procurement_po__isnull=True).order_by("-id")
 
-    if role == "PROCUREMENT_OFFICER":
-        pos = pos.filter(requisition__assigned_officer=request.user)
-        ready_prs = ready_prs.filter(assigned_officer=request.user)
-    elif role == "STORE_USER":
-        pos = pos.filter(status__in=["Issued", "Partially Fulfilled", "Fulfilled"])
+        if role == "PROCUREMENT_OFFICER":
+            pos = pos.filter(requisition__assigned_officer=request.user)
+            ready_prs = ready_prs.filter(assigned_officer=request.user)
+        elif role == "STORE_USER":
+            pos = pos.filter(status__in=["Issued", "Partially Fulfilled", "Fulfilled"])
 
-    return JsonResponse({
-        "success": True,
-        "purchase_orders": [serialize_proc_po(p) for p in pos],
-        "ready_for_po": [serialize_requisition_detail(r) for r in ready_prs],
-    })
+        vendors_list = [serialize_vendor(v) for v in ProcurementVendor.objects.filter(is_approved=True).order_by("name")]
+        return JsonResponse({
+            "success": True,
+            "purchase_orders": [serialize_proc_po(p) for p in pos],
+            "ready_for_po": [serialize_requisition_detail(r) for r in ready_prs],
+            "vendors": vendors_list,
+        })
+
+    elif request.method == "POST":
+        if role not in ("ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"):
+            return JsonResponse(
+                {"success": False, "error": "Only Admin, Procurement Officers, or Procurement Head can create direct Purchase Orders."},
+                status=403,
+            )
+
+        body = _parse_json_body(request)
+        vendor_id = body.get("vendor_id")
+        vendor_name = (body.get("vendor_name") or "").strip()
+        raw_items = body.get("items") or []
+        if not isinstance(raw_items, list) or not any((it.get("item_name") or "").strip() for it in raw_items):
+            return JsonResponse({"success": False, "error": "At least one product line item with an item_name is required."}, status=400)
+
+        vendor = None
+        if vendor_id:
+            vendor = ProcurementVendor.objects.filter(pk=vendor_id).first()
+        if not vendor and vendor_name:
+            vendor = ProcurementVendor.objects.filter(name__iexact=vendor_name).first()
+        if not vendor:
+            if not vendor_name:
+                return JsonResponse({"success": False, "error": "Vendor selection or vendor name is required."}, status=400)
+            for _ in range(10):
+                v_code = next_sequential_code(ProcurementVendor, "vendor_code", "VEN-2026-", width=4)
+                try:
+                    with transaction.atomic():
+                        vendor = ProcurementVendor.objects.create(
+                            vendor_code=v_code,
+                            name=vendor_name,
+                            contact_person=(body.get("vendor_contact") or "Sales Desk").strip(),
+                            email=(body.get("vendor_email") or "").strip(),
+                            phone=(body.get("vendor_phone") or "").strip(),
+                            category=(raw_items[0].get("category") or "General Procurement").strip(),
+                            is_approved=True,
+                            vetting_status="Vetted",
+                        )
+                    break
+                except IntegrityError:
+                    continue
+        if not vendor:
+            return JsonResponse({"success": False, "error": "Could not resolve or create vendor."}, status=500)
+
+        try:
+            tax_rate = max(Decimal("0.00"), Decimal(str(body.get("tax_rate", 18) or 0)))
+            addl = max(Decimal("0.00"), Decimal(str(body.get("additional_charges", 0) or 0)))
+            disc_type = str(body.get("discount_type") or "fixed").strip().lower()
+            disc_val = max(Decimal("0.00"), Decimal(str(body.get("discount_value", body.get("discount_amount", 0)) or 0)))
+            issue_date_str = str(body.get("issue_date") or body.get("order_date") or datetime.date.today().isoformat())[:10]
+            due_date_str = str(body.get("delivery_due_date") or (datetime.date.today() + datetime.timedelta(days=14)).isoformat())[:10]
+            issue_date = datetime.date.fromisoformat(issue_date_str)
+            due_date = datetime.date.fromisoformat(due_date_str)
+        except (ValueError, TypeError, InvalidOperation):
+            return JsonResponse({"success": False, "error": "Invalid dates or numeric tax/discount values."}, status=400)
+
+        parsed_items = []
+        subtotal = Decimal("0.00")
+        for it in raw_items:
+            iname = (it.get("item_name") or "").strip()
+            if not iname:
+                continue
+            try:
+                qty = int(it.get("quantity") or 1)
+                up = Decimal(str(it.get("unit_price") or 0))
+                it_disc_pct = Decimal(str(it.get("discount_percent") or 0))
+                if qty <= 0 or up < 0 or it_disc_pct < 0 or it_disc_pct > 100:
+                    return JsonResponse({"success": False, "error": f"Invalid qty/price/discount for item '{iname}'."}, status=400)
+            except (ValueError, TypeError, InvalidOperation):
+                return JsonResponse({"success": False, "error": f"Invalid numeric values for item '{iname}'."}, status=400)
+            gross = Decimal(qty) * up
+            item_disc = (gross * it_disc_pct / Decimal("100")).quantize(Decimal("0.01"))
+            net_line = max(Decimal("0.00"), gross - item_disc)
+            subtotal += net_line
+            parsed_items.append({
+                "item_name": iname,
+                "category": (it.get("category") or "Hardware").strip(),
+                "specifications": (it.get("specifications") or "").strip(),
+                "quantity": qty,
+                "unit_measure": (it.get("unit_measure") or "Units").strip(),
+                "unit_price": up,
+                "item_disc": item_disc,
+                "net_line": net_line,
+            })
+
+        if not parsed_items:
+            return JsonResponse({"success": False, "error": "At least one valid item is required."}, status=400)
+
+        tax_amt = (subtotal * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
+        after_tax = subtotal + tax_amt
+        if disc_type in ("percent", "percentage"):
+            disc_amt = (after_tax * disc_val / Decimal("100")).quantize(Decimal("0.01"))
+        else:
+            disc_amt = disc_val
+        disc_amt = min(disc_amt, after_tax)
+        total_amt = max(Decimal("0.00"), after_tax - disc_amt + addl)
+
+        issue_now = bool(body.get("issue_immediately", True))
+        explicit_po_num = (body.get("po_number") or "").strip()
+        actor_name = request.user.get_full_name() or request.user.username
+        dept_name = request.user.profile.department if hasattr(request.user, "profile") and request.user.profile else "Procurement"
+
+        po = None
+        for _ in range(12):
+            pr_num = next_sequential_code(PurchaseRequisition, "requisition_id", "PR-2026-", width=4)
+            po_num = explicit_po_num or next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4)
+            try:
+                with transaction.atomic():
+                    req = PurchaseRequisition.objects.create(
+                        requisition_id=pr_num,
+                        title=(body.get("title") or f"Direct Order: {parsed_items[0]['item_name']}").strip()[:200],
+                        requester_user=request.user,
+                        requester_name=actor_name,
+                        department=dept_name,
+                        requisition_date=issue_date,
+                        required_delivery_date=due_date,
+                        urgency="Standard",
+                        reason_for_purchase=parsed_items[0]["category"],
+                        business_justification=(body.get("notes") or f"Direct Purchase Order {po_num} placed with {vendor.name}.").strip(),
+                        status="PO Issued" if issue_now else "Ready for PO",
+                        current_step=12 if issue_now else 11,
+                        hod_approval_status="Approved",
+                        hod_user=request.user,
+                        hod_decision_date=timezone.now(),
+                        assigned_officer=request.user,
+                        assignment_status="Assigned",
+                        selected_vendor=vendor,
+                        procurement_approval_status="Approved",
+                        procurement_head_user=request.user,
+                        final_hod_approval_status="Approved",
+                        final_hod_user=request.user,
+                        estimated_total_cost=total_amt,
+                    )
+                    for it in parsed_items:
+                        RequisitionItem.objects.create(
+                            requisition=req,
+                            item_name=it["item_name"],
+                            category=it["category"],
+                            specifications=it["specifications"],
+                            quantity=it["quantity"],
+                            unit_measure=it["unit_measure"],
+                            estimated_unit_price=it["unit_price"],
+                            estimated_total=it["net_line"],
+                        )
+
+                    po = ProcurementPO.objects.create(
+                        requisition=req,
+                        po_number=po_num,
+                        vendor=vendor,
+                        issue_date=issue_date,
+                        delivery_due_date=due_date,
+                        delivery_schedule=(body.get("delivery_schedule") or "Within agreed lead time").strip(),
+                        payment_terms=(body.get("payment_terms") or "Net 30 Days").strip(),
+                        warranty_terms=(body.get("warranty_terms") or "24 Months OEM Warranty").strip(),
+                        subtotal_amount=subtotal,
+                        discount_amount=disc_amt,
+                        tax_rate=tax_rate,
+                        tax_amount=tax_amt,
+                        additional_charges=addl,
+                        total_amount=total_amt,
+                        authorized_by=actor_name,
+                        created_by=request.user,
+                        approved_by=request.user,
+                        status="Issued" if issue_now else "Draft",
+                        issued_at=timezone.now() if issue_now else None,
+                        shipping_address=(body.get("shipping_address") or "Adhoc Enterprise Corp, Receiving Dock A, Tech Park, Bengaluru 560066").strip(),
+                        billing_address=(body.get("billing_address") or "Adhoc Enterprise Corp Accounts Payable, Tech Park, Bengaluru 560066").strip(),
+                        terms_and_conditions=(body.get("terms_and_conditions") or "1. Quote PO number on all delivery notes and invoices.\n2. Goods subject to quality inspection on receipt.\n3. Payment released after 3-way match verification.").strip(),
+                        notes=(body.get("notes") or f"Direct Purchase Order created for {vendor.name}").strip(),
+                    )
+                    for it in parsed_items:
+                        it_gst = (it["net_line"] * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
+                        ProcurementPOItem.objects.create(
+                            procurement_po=po,
+                            item_name=it["item_name"],
+                            category=it["category"],
+                            specifications=it["specifications"],
+                            quantity=it["quantity"],
+                            unit_measure=it["unit_measure"],
+                            unit_price=it["unit_price"],
+                            discount_amount=it["item_disc"],
+                            gst_rate=tax_rate,
+                            gst_amount=it_gst,
+                            line_total=it["net_line"] + it_gst,
+                        )
+
+                    action_label = "Direct Purchase Order Issued" if issue_now else "Direct Purchase Order Saved as Draft"
+                    log_audit(req, 11 if issue_now else 10, action_label, actor_name, role, f"{po.po_number} ordered from {vendor.name} for {format_inr(total_amt)}.")
+                break
+            except IntegrityError:
+                if explicit_po_num and ProcurementPO.objects.filter(po_number__iexact=explicit_po_num).exists():
+                    return JsonResponse({"success": False, "error": f"PO Number '{explicit_po_num}' already exists."}, status=400)
+        if not po:
+            return JsonResponse({"success": False, "error": "Could not allocate unique PO number."}, status=500)
+
+        if issue_now:
+            notify_roles(["STORE_USER"], po.requisition, f"New Purchase Order Issued: {po.po_number}", f"PO {po.po_number} issued to {vendor.name} ({format_inr(total_amt)}).", "PO_ISSUED", "grn")
+
+        return JsonResponse(
+            {"success": True, "message": f"Purchase Order {po.po_number} {'issued' if issue_now else 'saved as draft'}.", "purchase_order": serialize_proc_po(po)},
+            status=201,
+        )
+
+    return HttpResponseNotAllowed(["GET", "POST"])
 
 
 @csrf_exempt
@@ -2866,10 +3072,12 @@ def api_proc_invoices_list_create(request):
     if request.method == "GET":
         invs = ProcurementInvoice.objects.select_related("procurement_po", "procurement_grn", "requisition", "vendor").prefetch_related("items").all().order_by("-id")
         grns_ready = ProcurementGRN.objects.filter(stock_updated=True).select_related("procurement_po__vendor", "requisition").order_by("-id")
+        pos_list = ProcurementPO.objects.select_related("vendor", "requisition").all().order_by("-id")
         return JsonResponse({
             "success": True,
             "invoices": [serialize_proc_invoice(i) for i in invs],
             "confirmed_grns": [serialize_proc_grn(g) for g in grns_ready],
+            "purchase_orders": [serialize_proc_po(p) for p in pos_list],
         })
 
     elif request.method == "POST":
@@ -2887,12 +3095,15 @@ def api_proc_invoices_list_create(request):
         if explicit_inv_num and ProcurementInvoice.objects.filter(invoice_number__iexact=explicit_inv_num).exists():
             return JsonResponse({"success": False, "error": f"Invoice number '{explicit_inv_num}' already exists."}, status=400)
 
-        basic = Decimal(str(body.get("basic_amount") or 0))
-        disc = Decimal(str(body.get("discount_amount") or 0))
-        gst = Decimal(str(body.get("gst_amount") or 0))
-        addl = Decimal(str(body.get("additional_charges") or 0))
-        total_inv = Decimal(str(body.get("total_invoice_amount") or max(Decimal("0"), basic - disc + gst + addl)))
-        qty = int(body.get("invoiced_quantity") or (grn.accepted_quantity if grn else 1))
+        try:
+            basic = Decimal(str(body.get("basic_amount") or 0))
+            disc = Decimal(str(body.get("discount_amount") or 0))
+            gst = Decimal(str(body.get("gst_amount") or 0))
+            addl = Decimal(str(body.get("additional_charges") or 0))
+            total_inv = Decimal(str(body.get("total_invoice_amount") or max(Decimal("0"), basic - disc + gst + addl)))
+            qty = max(1, int(body.get("invoiced_quantity") or (grn.accepted_quantity if grn else 1)))
+        except (ValueError, TypeError, InvalidOperation):
+            return JsonResponse({"success": False, "error": "Invalid numeric values for invoice quantity or amounts."}, status=400)
 
         uploaded_file = request.FILES.get("invoice_file") if hasattr(request, "FILES") else None
         fname = (body.get("invoice_file_name") or (uploaded_file.name if uploaded_file else "")).strip()

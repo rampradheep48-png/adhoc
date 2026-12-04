@@ -1390,7 +1390,7 @@ def api_supplier_invoice_delete(request, pk):
 
 
 @csrf_exempt
-@require_admin_lite
+@require_api_auth
 def api_supplier_invoice_parse(request):
     """
     POST /api/supplier-invoices/parse-invoice/

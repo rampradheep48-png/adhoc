@@ -30,7 +30,7 @@ export const PROCUREMENT_TABS = [
   { id: "finalhod", label: "Final HOD Approval", roles: ["ADMIN", "HOD"] },
   { id: "po", label: "Purchase Orders", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "STORE_USER"] },
   { id: "grn", label: "Goods Receipt & Stock", roles: ["ADMIN", "STORE_USER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ACCOUNTANT"] },
-  { id: "invoices", label: "Invoices & 3-Way Match", roles: ["ADMIN", "ACCOUNTANT", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
+  { id: "invoices", label: "Supplier Invoice Entry", roles: ["ADMIN", "ACCOUNTANT", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
   { id: "vendors", label: "Vendors", roles: ["ADMIN", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
   { id: "audit", label: "Audit Trail", roles: ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"] },
   { id: "users", label: "Admin Users & Roles", roles: ["ADMIN"] },

@@ -1,28 +1,46 @@
-import React, { useEffect, useState } from "react";
-import { API_BASE, apiFetch } from "../../utils/api";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { API_BASE, apiFetch, formatCurrency } from "../../utils/api";
 import ProcModal from "./ProcModal";
 import StatusBadge from "./StatusBadge";
 
+function getDefaultDates() {
+  const today = new Date();
+  const due = new Date(Date.now() + 30 * 86400000);
+  return {
+    today: today.toISOString().split("T")[0],
+    due: due.toISOString().split("T")[0],
+  };
+}
+
 export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showToast }) {
+  const defaults = getDefaultDates();
+
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const canEnter = ["ADMIN", "ACCOUNTANT"].includes(role);
 
-  // Enter Invoice Modal
-  const [invModalOpen, setInvModalOpen] = useState(false);
-  const [poMap, setPoMap] = useState({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+
+  // Supplier Invoice Entry Form State (matching Purchase -> Supplier Invoice Entry)
+  const [invNum, setInvNum] = useState("");
+  const [selPoId, setSelPoId] = useState("");
   const [selGrnId, setSelGrnId] = useState("");
   const [suppName, setSuppName] = useState("");
-  const [invNum, setInvNum] = useState("");
-  const [invDate, setInvDate] = useState("");
-  const [invDue, setInvDue] = useState("");
+  const [invDate, setInvDate] = useState(defaults.today);
+  const [invDue, setInvDue] = useState(defaults.due);
+  const [payTerms, setPayTerms] = useState("Net 30 Days");
   const [invQty, setInvQty] = useState(1);
   const [invBasic, setInvBasic] = useState("");
-  const [invDisc, setInvDisc] = useState("0");
-  const [invGst, setInvGst] = useState("");
-  const [invAddl, setInvAddl] = useState("0");
+  const [invDisc, setInvDisc] = useState("0.00");
+  const [invGst, setInvGst] = useState("0.00");
+  const [invAddl, setInvAddl] = useState("0.00");
   const [invTotal, setInvTotal] = useState("");
   const [invFile, setInvFile] = useState(null);
+  const [dragover, setDragover] = useState(false);
+  const [highlightedFields, setHighlightedFields] = useState({});
+  const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef(null);
 
   // Investigate Modal
   const [investigateId, setInvestigateId] = useState(null);
@@ -34,7 +52,11 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
     setError("");
     apiFetch("/api/procurement/invoices/")
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          const list = res.invoices || [];
+          setInvNum((prev) => prev || `SINV-2026-${String(list.length + 1 + 100).padStart(4, "0")}`);
+        }
       })
       .catch((e) => {
         if (!cancelled) setError(e.message);
@@ -44,6 +66,31 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
     };
   }, [reloadNonce]);
 
+  const grns = (data && data.confirmed_grns) || [];
+  const posList = (data && data.purchase_orders) || [];
+  const invoices = (data && data.invoices) || [];
+
+  const filteredInvoices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return invoices.filter((inv) => {
+      if (statusFilter && inv.match_status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        (inv.invoice_number || "").toLowerCase().includes(q) ||
+        (inv.po_number || "").toLowerCase().includes(q) ||
+        (inv.grn_number || "").toLowerCase().includes(q) ||
+        (inv.supplier_name || "").toLowerCase().includes(q)
+      );
+    });
+  }, [invoices, searchQuery, statusFilter]);
+
+  const stats = useMemo(() => {
+    const totalInvoiced = invoices.reduce((s, i) => s + (parseFloat(i.total_invoice_amount) || 0), 0);
+    const matchedCount = invoices.filter((i) => /Matched|Resolved/i.test(i.match_status || "")).length;
+    const excCount = invoices.filter((i) => /Exception|Hold/i.test(i.match_status || "")).length;
+    return { count: invoices.length, totalInvoiced, matchedCount, excCount };
+  }, [invoices]);
+
   if (error) {
     return (
       <div className="proc-section-card" style={{ borderLeft: "4px solid #dc2626", color: "#991b1b" }}>
@@ -52,74 +99,160 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
     );
   }
 
-  const grns = (data && data.confirmed_grns) || [];
-  const invoices = (data && data.invoices) || [];
+  function recalcTotal(basicStr, discStr, gstStr, addlStr) {
+    const b = parseFloat(basicStr) || 0;
+    const d = parseFloat(discStr) || 0;
+    const g = parseFloat(gstStr) || 0;
+    const a = parseFloat(addlStr) || 0;
+    setInvTotal(Math.max(0, b - d + g + a).toFixed(2));
+  }
 
-  function applyGrnPrefill(grnId, map) {
-    const g = grns.find((x) => String(x.id) === String(grnId));
-    if (!g) return;
-    const po = map[g.po_id];
-    setSuppName(g.vendor_name || "");
-    setInvQty(g.accepted_quantity || 1);
-    if (po) {
-      setInvBasic(po.subtotal_amount);
-      setInvDisc(po.discount_amount);
-      setInvGst(po.tax_amount);
-      setInvAddl(po.additional_charges);
-      setInvTotal(po.total_amount);
+  function handlePoOrGrnSelect(compositeVal) {
+    if (!compositeVal) {
+      setSelPoId("");
+      setSelGrnId("");
+      return;
+    }
+    if (compositeVal.startsWith("grn:")) {
+      const gid = compositeVal.slice(4);
+      const g = grns.find((x) => String(x.id) === String(gid));
+      if (!g) return;
+      setSelGrnId(String(g.id));
+      setSelPoId(String(g.po_id));
+      const po = posList.find((p) => String(p.id) === String(g.po_id));
+      setSuppName(g.vendor_name || (po ? po.vendor_name : ""));
+      setInvQty(g.accepted_quantity || 1);
+      if (po) {
+        setPayTerms(po.payment_terms || "Net 30 Days");
+        setInvBasic(String(po.subtotal_amount ?? 0));
+        setInvDisc(String(po.discount_amount ?? 0));
+        setInvGst(String(po.tax_amount ?? 0));
+        setInvAddl(String(po.additional_charges ?? 0));
+        setInvTotal(String(po.total_amount ?? 0));
+      }
+    } else if (compositeVal.startsWith("po:")) {
+      const pid = compositeVal.slice(3);
+      const po = posList.find((p) => String(p.id) === String(pid));
+      if (!po) return;
+      setSelPoId(String(po.id));
+      const matchingGrn = grns.find((g) => String(g.po_id) === String(po.id));
+      setSelGrnId(matchingGrn ? String(matchingGrn.id) : "");
+      setSuppName(po.vendor_name || "");
+      setPayTerms(po.payment_terms || "Net 30 Days");
+      setInvQty(matchingGrn ? matchingGrn.accepted_quantity || 1 : po.ordered_qty || 1);
+      setInvBasic(String(po.subtotal_amount ?? 0));
+      setInvDisc(String(po.discount_amount ?? 0));
+      setInvGst(String(po.tax_amount ?? 0));
+      setInvAddl(String(po.additional_charges ?? 0));
+      setInvTotal(String(po.total_amount ?? 0));
     }
   }
 
-  async function openEnterInvoice() {
+  function applyExtracted(ext) {
+    const hl = {};
+    if (ext.invoice_number) {
+      setInvNum(ext.invoice_number);
+      hl.invNum = true;
+    }
+    if (ext.vendor_name) {
+      setSuppName(ext.vendor_name);
+      hl.suppName = true;
+    }
+    if (ext.invoice_date) {
+      setInvDate(ext.invoice_date);
+      hl.invDate = true;
+    }
+    if (ext.due_date) {
+      setInvDue(ext.due_date);
+      hl.invDue = true;
+    }
+    if (ext.payment_terms) {
+      setPayTerms(ext.payment_terms);
+      hl.payTerms = true;
+    }
+    if (ext.quantity !== undefined) {
+      setInvQty(ext.quantity);
+      hl.invQty = true;
+    }
+    if (ext.invoice_amount !== undefined) {
+      setInvBasic(String(ext.invoice_amount));
+      hl.invBasic = true;
+    }
+    if (ext.tax_amount !== undefined) {
+      setInvGst(String(ext.tax_amount));
+      hl.invGst = true;
+    }
+    if (ext.total_payable !== undefined) {
+      setInvTotal(String(ext.total_payable));
+      hl.invTotal = true;
+    }
+    setHighlightedFields(hl);
+    setTimeout(() => setHighlightedFields({}), 2800);
+  }
+
+  async function handleFileSelected(file) {
+    if (!file) return;
+    setInvFile(file);
     try {
-      const poRes = await apiFetch("/api/procurement/purchase-orders/");
-      const map = {};
-      (poRes.purchase_orders || []).forEach((p) => {
-        map[p.id] = p;
+      const fd = new FormData();
+      fd.append("invoice_file", file);
+      const res = await fetch(`${API_BASE}/api/supplier-invoices/parse-invoice/`, {
+        method: "POST",
+        credentials: "include",
+        body: fd,
       });
-      setPoMap(map);
-      const today = new Date().toISOString().split("T")[0];
-      const due = new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0];
-      const firstId = grns[0] ? String(grns[0].id) : "";
-      setSelGrnId(firstId);
-      setInvNum(`INV-SUP-${Date.now().toString().slice(-5)}`);
-      setInvDate(today);
-      setInvDue(due);
-      setInvFile(null);
-      if (firstId) applyGrnPrefill(firstId, map);
-      setInvModalOpen(true);
+      if (res.ok) {
+        const out = await res.json();
+        if (out.success && out.extracted) {
+          applyExtracted(out.extracted);
+          showToast(out.message || `Extracted invoice fields from "${file.name}"!`, "success");
+          return;
+        }
+      }
+      showToast(`Attached "${file.name}" cleanly.`, "info");
     } catch (e) {
-      showToast(e.message, "error");
+      showToast(`Attached "${file.name}".`, "info");
     }
   }
 
-  async function submitInvoice() {
-    const g = grns.find((x) => String(x.id) === String(selGrnId));
-    const fd = new FormData();
-    fd.append("grn_id", selGrnId);
-    fd.append("po_id", g ? String(g.po_id) : "");
-    fd.append("invoice_number", invNum.trim());
-    fd.append("supplier_name", suppName.trim());
-    fd.append("invoice_date", invDate);
-    fd.append("due_date", invDue);
-    fd.append("invoiced_quantity", String(invQty || "1"));
-    fd.append("basic_amount", String(invBasic || "0"));
-    fd.append("discount_amount", String(invDisc || "0"));
-    fd.append("gst_amount", String(invGst || "0"));
-    fd.append("additional_charges", String(invAddl || "0"));
-    fd.append("total_invoice_amount", String(invTotal || "0"));
-    if (invFile) fd.append("invoice_file", invFile);
-
+  async function submitInvoiceForm(e) {
+    e.preventDefault();
+    if (!selPoId) {
+      return showToast("Please select a Purchase Order or Confirmed GRN to link.", "error");
+    }
+    if (!suppName.trim()) {
+      return showToast("Supplier Name is required.", "error");
+    }
+    setSubmitting(true);
     try {
+      const fd = new FormData();
+      fd.append("po_id", selPoId);
+      if (selGrnId) fd.append("grn_id", selGrnId);
+      if (invNum.trim()) fd.append("invoice_number", invNum.trim());
+      fd.append("supplier_name", suppName.trim());
+      fd.append("invoice_date", invDate);
+      fd.append("due_date", invDue);
+      fd.append("payment_terms", payTerms.trim() || "Net 30 Days");
+      fd.append("invoiced_quantity", String(invQty || "1"));
+      fd.append("basic_amount", String(invBasic || "0"));
+      fd.append("discount_amount", String(invDisc || "0"));
+      fd.append("gst_amount", String(invGst || "0"));
+      fd.append("additional_charges", String(invAddl || "0"));
+      fd.append("total_invoice_amount", String(invTotal || "0"));
+      if (invFile) fd.append("invoice_file", invFile);
+
       const res = await apiFetch("/api/procurement/invoices/", { method: "POST", body: fd });
       showToast(
         res.message,
-        res.invoice && res.invoice.match_status === "Matched / Verified" ? "success" : "error"
+        res.invoice && res.invoice.match_status === "Matched / Verified" ? "success" : "info"
       );
-      setInvModalOpen(false);
+      setInvNum(`SINV-2026-${String(invoices.length + 2 + 100).padStart(4, "0")}`);
+      setInvFile(null);
       onReloadAll();
-    } catch (e) {
-      showToast(e.message, "error");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -142,32 +275,324 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
     }
   }
 
+  const hlCls = (key) => (highlightedFields[key] ? "highlight-autofill" : "");
+  const selectCompositeVal = selGrnId ? `grn:${selGrnId}` : selPoId ? `po:${selPoId}` : "";
+
   return (
     <>
+      <div className="stats-grid">
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#e0f2fe", color: "#0369a1" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{stats.count}</div>
+            <div className="stat-desc">Total Supplier Invoices</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fef3c7", color: "#b45309", fontWeight: 800, fontSize: 20 }}>
+            &#8377;
+          </div>
+          <div>
+            <div className="stat-val">{formatCurrency(stats.totalInvoiced)}</div>
+            <div className="stat-desc">Total Invoiced Amount</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#dcfce7", color: "#15803d" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{stats.matchedCount}</div>
+            <div className="stat-desc">Matched &amp; Verified</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fee2e2", color: "#b91c1c" }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <div>
+            <div className="stat-val">{stats.excCount}</div>
+            <div className="stat-desc">Exceptions / On Hold</div>
+          </div>
+        </div>
+      </div>
+
+      {canEnter && (
+        <section className="form-card" style={{ marginBottom: 18 }}>
+          <div className="form-card-header">
+            <div className="form-card-title">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="10" x2="16" y2="10" />
+                <line x1="8" y1="14" x2="12" y2="14" />
+              </svg>
+              <span>Enter Supplier Invoice (Vendor Bill)</span>
+            </div>
+          </div>
+
+          <div
+            className={`invoice-upload-zone ${dragover ? "dragover" : ""}`}
+            style={{ marginBottom: 16 }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragover(true);
+            }}
+            onDragLeave={() => setDragover(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragover(false);
+              const f = e.dataTransfer?.files?.[0];
+              if (f) handleFileSelected(f);
+            }}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.txt,.csv"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleFileSelected(f);
+              }}
+            />
+            <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text-main)" }}>
+              {invFile ? `Attached: ${invFile.name}` : "Upload Supplier Invoice PDF / Image / CSV to Auto-Fill"}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-sub)", marginTop: 2 }}>
+              Drag &amp; drop or click to select file — automatically extracts invoice # and totals.
+            </div>
+          </div>
+
+          <form onSubmit={submitInvoiceForm}>
+            <div className="form-grid-po">
+              <div className="form-group">
+                <label className="form-label">Supplier Invoice # *</label>
+                <input
+                  type="text"
+                  className={`input-control ${hlCls("invNum")}`}
+                  placeholder="SINV-2026-0101"
+                  value={invNum}
+                  onChange={(e) => setInvNum(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Link PO / Confirmed GRN *</label>
+                <select
+                  className="input-control"
+                  value={selectCompositeVal}
+                  onChange={(e) => handlePoOrGrnSelect(e.target.value)}
+                  required
+                >
+                  <option value="">-- Select PO or Confirmed GRN --</option>
+                  {grns.length > 0 && (
+                    <optgroup label="Confirmed GRNs (Ready for 3-Way Match)">
+                      {grns.map((g) => (
+                        <option key={`g-${g.id}`} value={`grn:${g.id}`}>
+                          {g.grn_number} — {g.po_number} ({g.vendor_name}, Acc Qty: {g.accepted_quantity})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {posList.length > 0 && (
+                    <optgroup label="Procurement Purchase Orders">
+                      {posList.map((p) => (
+                        <option key={`p-${p.id}`} value={`po:${p.id}`}>
+                          {p.po_number} — {p.vendor_name} ({p.total_amount_formatted})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Supplier / Vendor Name *</label>
+                <input
+                  type="text"
+                  className={`input-control ${hlCls("suppName")}`}
+                  value={suppName}
+                  onChange={(e) => setSuppName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Invoice Date</label>
+                <input
+                  type="date"
+                  className={`input-control ${hlCls("invDate")}`}
+                  value={invDate}
+                  onChange={(e) => setInvDate(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Due Date</label>
+                <input
+                  type="date"
+                  className={`input-control ${hlCls("invDue")}`}
+                  value={invDue}
+                  onChange={(e) => setInvDue(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Payment Terms</label>
+                <input
+                  type="text"
+                  className={`input-control ${hlCls("payTerms")}`}
+                  value={payTerms}
+                  onChange={(e) => setPayTerms(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Invoiced Qty</label>
+                <input
+                  type="number"
+                  min="1"
+                  className={`input-control ${hlCls("invQty")}`}
+                  value={invQty}
+                  onChange={(e) => setInvQty(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Basic / Subtotal Amount (&#8377;)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className={`input-control ${hlCls("invBasic")}`}
+                  value={invBasic}
+                  onChange={(e) => {
+                    setInvBasic(e.target.value);
+                    recalcTotal(e.target.value, invDisc, invGst, invAddl);
+                  }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Discount (&#8377;)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input-control"
+                  value={invDisc}
+                  onChange={(e) => {
+                    setInvDisc(e.target.value);
+                    recalcTotal(invBasic, e.target.value, invGst, invAddl);
+                  }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">GST / Tax Amount (&#8377;)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className={`input-control ${hlCls("invGst")}`}
+                  value={invGst}
+                  onChange={(e) => {
+                    setInvGst(e.target.value);
+                    recalcTotal(invBasic, invDisc, e.target.value, invAddl);
+                  }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Addl. / Freight Charges (&#8377;)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input-control"
+                  value={invAddl}
+                  onChange={(e) => {
+                    setInvAddl(e.target.value);
+                    recalcTotal(invBasic, invDisc, invGst, e.target.value);
+                  }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Total Payable / Invoice Amount (&#8377;) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className={`input-control ${hlCls("invTotal")}`}
+                  style={{ fontWeight: 800 }}
+                  value={invTotal}
+                  onChange={(e) => setInvTotal(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div style={{ marginTop: 14, display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? "Saving & Matching..." : "Save Supplier Invoice & Run 3-Way Match"}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
       <div className="proc-section-card">
         <div
           style={{
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            marginBottom: 10,
+            marginBottom: 12,
             flexWrap: "wrap",
-            gap: 8,
+            gap: 10,
           }}
         >
           <div>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-              Confirmed GRNs Ready for Supplier Invoice &amp; 3-Way Match
+              Supplier Invoices &amp; 3-Way Verification Ledger
             </h3>
             <span style={{ fontSize: 12, color: "var(--text-sub)" }}>
-              Verifies PO vs Confirmed GRN vs Supplier Invoice across Vendor, Item, Qty, Unit Price, GST &amp; Total.
+              Matches Supplier Invoice against Purchase Order &amp; Confirmed Goods Receipt.
             </span>
           </div>
-          {canEnter && grns.length > 0 && (
-            <button type="button" className="btn btn-primary" onClick={openEnterInvoice}>
-              + Enter Supplier Invoice
-            </button>
-          )}
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              type="text"
+              className="input-control"
+              style={{ width: 220 }}
+              placeholder="Search Invoice #, PO #, Vendor..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <select
+              className="input-control"
+              style={{ width: 170 }}
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="">All Match Statuses</option>
+              <option value="Matched / Verified">Matched / Verified</option>
+              <option value="Exception / On Hold">Exception / On Hold</option>
+              <option value="Resolved">Resolved</option>
+            </select>
+          </div>
         </div>
 
         <div className="table-responsive">
@@ -185,8 +610,8 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
               </tr>
             </thead>
             <tbody>
-              {invoices.length ? (
-                invoices.map((inv) => (
+              {filteredInvoices.length ? (
+                filteredInvoices.map((inv) => (
                   <tr key={inv.id}>
                     <td>
                       <span className="id-badge">{inv.invoice_number}</span>
@@ -195,7 +620,7 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
                       {inv.po_number}
                       <br />
                       <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                        GRN: {inv.grn_number}
+                        GRN: {inv.grn_number || "Pending GRN"}
                       </span>
                     </td>
                     <td>
@@ -258,110 +683,6 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
           </table>
         </div>
       </div>
-
-      {/* Enter Invoice Modal */}
-      <ProcModal
-        open={invModalOpen}
-        badge="MODULE 12: SUPPLIER INVOICE ENTRY & 3-WAY MATCH"
-        title="Enter Supplier Invoice"
-        subtitle="System performs automated 3-way match against PO & confirmed GRN."
-        onClose={() => setInvModalOpen(false)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setInvModalOpen(false)}>
-              Cancel
-            </button>
-            <button type="button" className="btn btn-primary" onClick={submitInvoice}>
-              Save &amp; Run 3-Way Match
-            </button>
-          </>
-        }
-      >
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
-          <div>
-            <label className="form-label">Select Confirmed GRN / PO *</label>
-            <select
-              className="input-control"
-              value={selGrnId}
-              onChange={(e) => {
-                setSelGrnId(e.target.value);
-                applyGrnPrefill(e.target.value, poMap);
-              }}
-            >
-              {grns.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.grn_number} — {g.po_number} ({g.vendor_name}, Acc Qty: {g.accepted_quantity})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="form-label">Supplier Name *</label>
-            <input className="input-control" value={suppName} onChange={(e) => setSuppName(e.target.value)} />
-          </div>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 10 }}>
-          <div>
-            <label className="form-label">Invoice Number *</label>
-            <input className="input-control" value={invNum} onChange={(e) => setInvNum(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Invoice Date</label>
-            <input type="date" className="input-control" value={invDate} onChange={(e) => setInvDate(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Due Date</label>
-            <input type="date" className="input-control" value={invDue} onChange={(e) => setInvDue(e.target.value)} />
-          </div>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1fr", gap: 10, marginBottom: 10 }}>
-          <div>
-            <label className="form-label">Invoiced Qty</label>
-            <input type="number" className="input-control" value={invQty} onChange={(e) => setInvQty(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Basic Amount (&#8377;)</label>
-            <input type="number" step="0.01" className="input-control" value={invBasic} onChange={(e) => setInvBasic(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Discount (&#8377;)</label>
-            <input type="number" step="0.01" className="input-control" value={invDisc} onChange={(e) => setInvDisc(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">GST Amount (&#8377;)</label>
-            <input type="number" step="0.01" className="input-control" value={invGst} onChange={(e) => setInvGst(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Addl. Charges (&#8377;)</label>
-            <input type="number" step="0.01" className="input-control" value={invAddl} onChange={(e) => setInvAddl(e.target.value)} />
-          </div>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <div>
-            <label className="form-label">Total Invoice Amount (&#8377;) *</label>
-            <input
-              type="number"
-              step="0.01"
-              className="input-control"
-              style={{ fontWeight: 800 }}
-              value={invTotal}
-              onChange={(e) => setInvTotal(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="form-label">Attach Supplier Invoice PDF</label>
-            <input
-              type="file"
-              className="input-control"
-              accept=".pdf,.png,.jpg,.jpeg"
-              onChange={(e) => setInvFile(e.target.files?.[0] || null)}
-            />
-          </div>
-        </div>
-      </ProcModal>
 
       {/* Investigate Modal */}
       <ProcModal

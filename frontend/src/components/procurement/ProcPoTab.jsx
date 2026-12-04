@@ -1,16 +1,63 @@
-import React, { useEffect, useState } from "react";
-import { API_BASE, apiFetch } from "../../utils/api";
+import React, { useEffect, useMemo, useState } from "react";
+import { API_BASE, apiFetch, formatCurrency } from "../../utils/api";
 import ProcModal from "./ProcModal";
 import StatusBadge from "./StatusBadge";
 
 const DEFAULT_TERMS =
   "1. Quote PO number on all delivery notes and invoices.\n2. Goods subject to quality inspection upon receipt.\n3. Payment released strictly after 3-way matching.";
 
+const PRODUCT_CATEGORIES = [
+  "Laptops & Mobile Workstations",
+  "Desktop Computers & All-in-Ones",
+  "Servers & Datacenter Compute",
+  "Cloud Infrastructure & Virtual Machines",
+  "Enterprise Software Licenses & SaaS",
+  "Networking Switches, Routers & Firewalls",
+  "Cybersecurity & Endpoint Protection",
+  "Computer Monitors & Display Solutions",
+  "Office Furniture & Ergonomic Desks/Chairs",
+  "Video Conferencing & Meeting Room Systems",
+  "Peripherals, Keyboards, Mice & Docks",
+  "Storage Systems, NAS & Backup Appliances",
+  "IT Maintenance, Support SLAs & Consulting",
+  "Printing, Consumables & Office Supplies",
+];
+
+const EMPTY_ITEM = {
+  item_name: "",
+  category: "Laptops & Mobile Workstations",
+  specifications: "",
+  quantity: 1,
+  unit_price: "",
+  discount_percent: 0,
+};
+
 export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast }) {
+  const todayStr = new Date().toISOString().split("T")[0];
+  const defaultDueStr = new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0];
+
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const canCreate = ["ADMIN", "PROCUREMENT_OFFICER"].includes(role);
+  const canCreate = ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"].includes(role);
 
+  // Direct Product Order Form State
+  const [showOrderForm, setShowOrderForm] = useState(true);
+  const [vendorSelect, setVendorSelect] = useState("");
+  const [customVendorName, setCustomVendorName] = useState("");
+  const [directPoNum, setDirectPoNum] = useState("");
+  const [orderDate, setOrderDate] = useState(todayStr);
+  const [deliveryDueDate, setDeliveryDueDate] = useState(defaultDueStr);
+  const [paymentTerms, setPaymentTerms] = useState("Net 30 Days");
+  const [orderNotes, setOrderNotes] = useState("");
+  const [taxRate, setTaxRate] = useState(18);
+  const [discountType, setDiscountType] = useState("fixed");
+  const [discountValue, setDiscountValue] = useState(0);
+  const [additionalCharges, setAdditionalCharges] = useState(0);
+  const [directIssueNow, setDirectIssueNow] = useState(true);
+  const [lineItems, setLineItems] = useState([{ ...EMPTY_ITEM }]);
+  const [placingOrder, setPlacingOrder] = useState(false);
+
+  // HOD-approved PR -> PO Modal State
   const [poModalReq, setPoModalReq] = useState(null);
   const [poDue, setPoDue] = useState("");
   const [poPay, setPoPay] = useState("Net 30 Days");
@@ -28,7 +75,11 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
     setError("");
     apiFetch("/api/procurement/purchase-orders/")
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          const vList = res.vendors || [];
+          setVendorSelect((prev) => prev || (vList[0] ? String(vList[0].id) : "__custom__"));
+        }
       })
       .catch((e) => {
         if (!cancelled) setError(e.message);
@@ -38,6 +89,32 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
     };
   }, [reloadNonce]);
 
+  const vendors = (data && data.vendors) || [];
+  const ready = (data && data.ready_for_po) || [];
+  const pos = (data && data.purchase_orders) || [];
+
+  const totals = useMemo(() => {
+    let subtotal = 0;
+    lineItems.forEach((it) => {
+      const qty = parseInt(it.quantity, 10) || 0;
+      const price = parseFloat(it.unit_price) || 0;
+      const discPct = parseFloat(it.discount_percent) || 0;
+      const gross = qty * price;
+      subtotal += Math.max(0, gross - gross * (discPct / 100));
+    });
+    const tRate = parseFloat(taxRate) || 0;
+    const taxAmount = subtotal * (tRate / 100);
+    const afterTax = subtotal + taxAmount;
+    const dVal = parseFloat(discountValue) || 0;
+    const discountAmount = Math.min(
+      afterTax,
+      discountType === "percent" ? afterTax * (dVal / 100) : dVal
+    );
+    const addl = parseFloat(additionalCharges) || 0;
+    const netAmount = Math.max(0, afterTax - discountAmount + addl);
+    return { subtotal, tRate, taxAmount, discountAmount, addl, netAmount };
+  }, [lineItems, taxRate, discountType, discountValue, additionalCharges]);
+
   if (error) {
     return (
       <div className="proc-section-card" style={{ borderLeft: "4px solid #dc2626", color: "#991b1b" }}>
@@ -46,8 +123,77 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
     );
   }
 
-  const ready = (data && data.ready_for_po) || [];
-  const pos = (data && data.purchase_orders) || [];
+  function updateItem(idx, field, val) {
+    setLineItems((prev) => prev.map((it, i) => (i === idx ? { ...it, [field]: val } : it)));
+  }
+
+  function addItemRow() {
+    setLineItems((prev) => [...prev, { ...EMPTY_ITEM }]);
+  }
+
+  function removeItemRow(idx) {
+    setLineItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  }
+
+  async function submitDirectOrder(e) {
+    e.preventDefault();
+    const isCustom = vendorSelect === "__custom__" || !vendors.length;
+    if (isCustom && !customVendorName.trim()) {
+      return showToast("Please select a vendor or enter a vendor name.", "error");
+    }
+    const validItems = lineItems
+      .filter((it) => (it.item_name || "").trim())
+      .map((it) => ({
+        item_name: it.item_name.trim(),
+        category: it.category,
+        specifications: (it.specifications || "").trim(),
+        quantity: parseInt(it.quantity, 10) || 1,
+        unit_price: parseFloat(it.unit_price) || 0,
+        discount_percent: parseFloat(it.discount_percent) || 0,
+      }));
+    if (!validItems.length) {
+      return showToast("Add at least one product item to order.", "error");
+    }
+
+    setPlacingOrder(true);
+    try {
+      const payload = {
+        po_number: directPoNum.trim(),
+        order_date: orderDate,
+        delivery_due_date: deliveryDueDate,
+        payment_terms: paymentTerms.trim() || "Net 30 Days",
+        tax_rate: parseFloat(taxRate) || 0,
+        discount_type: discountType,
+        discount_value: parseFloat(discountValue) || 0,
+        additional_charges: parseFloat(additionalCharges) || 0,
+        notes: orderNotes.trim(),
+        issue_immediately: directIssueNow,
+        items: validItems,
+      };
+      if (isCustom) {
+        payload.vendor_name = customVendorName.trim();
+      } else {
+        payload.vendor_id = vendorSelect;
+      }
+
+      const res = await apiFetch("/api/procurement/purchase-orders/", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      showToast(res.message || "Purchase Order created!", "success");
+      setDirectPoNum("");
+      setCustomVendorName("");
+      setOrderNotes("");
+      setDiscountValue(0);
+      setAdditionalCharges(0);
+      setLineItems([{ ...EMPTY_ITEM }]);
+      onReloadAll();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setPlacingOrder(false);
+    }
+  }
 
   async function openCreatePoModal(prId) {
     try {
@@ -102,6 +248,320 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
 
   return (
     <>
+      {canCreate && (
+        <section className="form-card" style={{ marginBottom: 18 }}>
+          <div className="form-card-header">
+            <div className="form-card-title">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <line x1="9" y1="15" x2="15" y2="15" />
+              </svg>
+              <span>Order Product — Direct Purchase Order</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowOrderForm((v) => !v)}
+            >
+              {showOrderForm ? "Collapse Form" : "+ Order Product"}
+            </button>
+          </div>
+
+          {showOrderForm && (
+            <form onSubmit={submitDirectOrder}>
+              <div className="form-grid-po">
+                <div className="form-group">
+                  <label className="form-label">Supplier / Vendor *</label>
+                  <select
+                    className="input-control"
+                    value={vendorSelect}
+                    onChange={(e) => setVendorSelect(e.target.value)}
+                  >
+                    {vendors.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.vendor_code})
+                      </option>
+                    ))}
+                    <option value="__custom__">+ Enter Custom Vendor...</option>
+                  </select>
+                </div>
+
+                {(vendorSelect === "__custom__" || !vendors.length) && (
+                  <div className="form-group">
+                    <label className="form-label">Custom Vendor Name *</label>
+                    <input
+                      type="text"
+                      className="input-control"
+                      placeholder="e.g. Dell Technologies"
+                      value={customVendorName}
+                      onChange={(e) => setCustomVendorName(e.target.value)}
+                      required
+                    />
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label className="form-label">PO Number (Optional / Auto)</label>
+                  <input
+                    type="text"
+                    className="input-control"
+                    placeholder="Auto-generated (PO-PROC-2026-...)"
+                    value={directPoNum}
+                    onChange={(e) => setDirectPoNum(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Order Date</label>
+                  <input
+                    type="date"
+                    className="input-control"
+                    value={orderDate}
+                    onChange={(e) => setOrderDate(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Delivery Due Date</label>
+                  <input
+                    type="date"
+                    className="input-control"
+                    value={deliveryDueDate}
+                    onChange={(e) => setDeliveryDueDate(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Payment Terms</label>
+                  <input
+                    type="text"
+                    className="input-control"
+                    value={paymentTerms}
+                    onChange={(e) => setPaymentTerms(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginTop: 14 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: 8,
+                  }}
+                >
+                  <strong style={{ fontSize: 13.5 }}>Product Line Items</strong>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={addItemRow}>
+                    + Add Product Item
+                  </button>
+                </div>
+
+                <div className="table-responsive">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Product / Item Name *</th>
+                        <th>Category</th>
+                        <th style={{ width: 90 }}>Qty *</th>
+                        <th style={{ width: 130 }}>Unit Price (&#8377;) *</th>
+                        <th style={{ width: 90 }}>Disc %</th>
+                        <th style={{ width: 130 }}>Line Total</th>
+                        <th style={{ width: 60 }}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lineItems.map((it, idx) => {
+                        const q = parseInt(it.quantity, 10) || 0;
+                        const p = parseFloat(it.unit_price) || 0;
+                        const dp = parseFloat(it.discount_percent) || 0;
+                        const lt = Math.max(0, q * p * (1 - dp / 100));
+                        return (
+                          <tr key={idx}>
+                            <td>
+                              <input
+                                type="text"
+                                className="input-control"
+                                placeholder="e.g. ThinkPad X1 Carbon"
+                                value={it.item_name}
+                                onChange={(e) => updateItem(idx, "item_name", e.target.value)}
+                                required
+                              />
+                            </td>
+                            <td>
+                              <select
+                                className="input-control"
+                                value={it.category}
+                                onChange={(e) => updateItem(idx, "category", e.target.value)}
+                              >
+                                {PRODUCT_CATEGORIES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="1"
+                                className="input-control"
+                                value={it.quantity}
+                                onChange={(e) => updateItem(idx, "quantity", e.target.value)}
+                                required
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                className="input-control"
+                                placeholder="0.00"
+                                value={it.unit_price}
+                                onChange={(e) => updateItem(idx, "unit_price", e.target.value)}
+                                required
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.5"
+                                className="input-control"
+                                value={it.discount_percent}
+                                onChange={(e) => updateItem(idx, "discount_percent", e.target.value)}
+                              />
+                            </td>
+                            <td className="amount-text">
+                              <strong>{formatCurrency(lt)}</strong>
+                            </td>
+                            <td>
+                              {lineItems.length > 1 && (
+                                <button
+                                  type="button"
+                                  className="btn-icon btn-icon-delete"
+                                  title="Remove item"
+                                  onClick={() => removeItemRow(idx)}
+                                >
+                                  &times;
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="form-grid-po" style={{ marginTop: 12 }}>
+                <div className="form-group">
+                  <label className="form-label">GST / Tax Rate (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    className="input-control"
+                    value={taxRate}
+                    onChange={(e) => setTaxRate(e.target.value)}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Order Discount</label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <select
+                      className="input-control"
+                      style={{ width: 95 }}
+                      value={discountType}
+                      onChange={(e) => setDiscountType(e.target.value)}
+                    >
+                      <option value="fixed">&#8377; Fixed</option>
+                      <option value="percent">% Pct</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="input-control"
+                      value={discountValue}
+                      onChange={(e) => setDiscountValue(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Freight / Additional Charges (&#8377;)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="input-control"
+                    value={additionalCharges}
+                    onChange={(e) => setAdditionalCharges(e.target.value)}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Order Notes / Remarks</label>
+                  <input
+                    type="text"
+                    className="input-control"
+                    placeholder="Delivery instructions or specifications"
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: "12px 16px",
+                  background: "#f8fafc",
+                  border: "1px solid var(--border)",
+                  borderRadius: 10,
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 18, fontSize: 13 }}>
+                  <span>Subtotal: <strong>{formatCurrency(totals.subtotal)}</strong></span>
+                  <span>GST ({totals.tRate}%): <strong>{formatCurrency(totals.taxAmount)}</strong></span>
+                  {totals.discountAmount > 0 && (
+                    <span style={{ color: "#15803d" }}>
+                      Discount: <strong>-{formatCurrency(totals.discountAmount)}</strong>
+                    </span>
+                  )}
+                  <span style={{ fontSize: 15, color: "#1d4ed8" }}>
+                    Total Net Amount: <strong>{formatCurrency(totals.netAmount)}</strong>
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <label style={{ fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={directIssueNow}
+                      onChange={(e) => setDirectIssueNow(e.target.checked)}
+                    />{" "}
+                    Issue Immediately
+                  </label>
+                  <button type="submit" className="btn btn-primary" disabled={placingOrder}>
+                    {placingOrder ? "Placing Order..." : "Place Product Order (Create PO)"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
+
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>
           Final HOD Approved PRs — Ready for Purchase Order Creation
