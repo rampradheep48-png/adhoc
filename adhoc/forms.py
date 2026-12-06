@@ -125,16 +125,16 @@ class RegisterForm(forms.Form):
 
 
 class EmployeeForm(forms.ModelForm):
-    """Employee Master 5-field Form"""
+    """Employee Master form with a server-generated ID for new employees."""
     class Meta:
         from .models import Employee
         model = Employee
-        fields = ["emp_id", "name", "email", "department", "designation"]
+        fields = ["emp_id", "name", "email", "department"]
         widgets = {
             "emp_id": forms.TextInput(
                 attrs={
                     "class": "form-control",
-                    "placeholder": "e.g. EMP-101",
+                    "placeholder": "Generated automatically",
                     "id": "emp_id_input",
                 }
             ),
@@ -158,12 +158,16 @@ class EmployeeForm(forms.ModelForm):
                     "id": "emp_dept_input",
                 }
             ),
-            "designation": forms.TextInput(
-                attrs={
-                    "class": "form-control",
-                    "placeholder": "e.g. Senior Software Engineer",
-                    "id": "emp_desig_input",
-                }
-            ),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            self.fields["emp_id"].required = False
+            self.fields["emp_id"].widget.attrs["readonly"] = "readonly"
+
+    def clean_emp_id(self):
+        if not self.instance.pk:
+            return ""
+        return self.cleaned_data["emp_id"]
 

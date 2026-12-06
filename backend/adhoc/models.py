@@ -11,6 +11,7 @@ DEPARTMENT_CHOICES = [
     ("Sales", "Sales"),
     ("Operations", "Operations"),
     ("Product", "Product"),
+    ("Procurement", "Procurement"),
 ]
 
 PO_STATUS_CHOICES = [
@@ -57,6 +58,157 @@ class Employee(models.Model):
 
     def __str__(self):
         return f"{self.emp_id} - {self.name} ({self.designation})"
+
+
+class EmployeeIdSequence(models.Model):
+    sequence_name = models.CharField(max_length=32, primary_key=True)
+    last_value = models.PositiveIntegerField(default=1000)
+
+    class Meta:
+        db_table = "adhoc_employee_id_sequence"
+
+
+class Department(models.Model):
+    code = models.CharField(max_length=20, unique=True)
+    name = models.CharField(max_length=80, unique=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Designation(models.Model):
+    department = models.ForeignKey(Department, on_delete=models.PROTECT, related_name="designations")
+    name = models.CharField(max_length=80)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["department__name", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["department", "name"], name="adhoc_dept_designation_unique"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Branch(models.Model):
+    code = models.CharField(max_length=20, unique=True)
+    name = models.CharField(max_length=100, unique=True)
+    city = models.CharField(max_length=80)
+    state = models.CharField(max_length=80)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.city})"
+
+
+class EmployeeEmployment(models.Model):
+    GENDER_CHOICES = [
+        ("Female", "Female"),
+        ("Male", "Male"),
+        ("Non-binary", "Non-binary"),
+        ("Prefer not to say", "Prefer not to say"),
+    ]
+    EMPLOYMENT_TYPE_CHOICES = [
+        ("Permanent", "Permanent"),
+        ("Contract", "Contract"),
+        ("Intern", "Intern"),
+        ("Consultant", "Consultant"),
+    ]
+    STATUS_CHOICES = [
+        ("Active", "Active"),
+        ("On Leave", "On Leave"),
+        ("Separated", "Separated"),
+    ]
+
+    employee = models.OneToOneField(Employee, on_delete=models.CASCADE, related_name="employment")
+    date_of_birth = models.DateField()
+    gender = models.CharField(max_length=24, choices=GENDER_CHOICES)
+    department = models.ForeignKey(Department, on_delete=models.PROTECT, related_name="employees")
+    designation = models.ForeignKey(Designation, on_delete=models.PROTECT, related_name="employees")
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name="employees")
+    date_joined = models.DateField()
+    date_left = models.DateField(null=True, blank=True)
+    employment_type = models.CharField(max_length=20, choices=EMPLOYMENT_TYPE_CHOICES)
+    employment_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="Active")
+    reporting_manager = models.ForeignKey(
+        Employee,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="direct_reports",
+    )
+
+    class Meta:
+        ordering = ["employee__emp_id"]
+        indexes = [
+            models.Index(fields=["employment_status", "department"], name="emp_status_dept_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(date_of_birth__lt=models.F("date_joined")),
+                name="emp_birth_before_join",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(date_left__isnull=True) | models.Q(date_left__gte=models.F("date_joined")),
+                name="emp_left_after_join",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(employee=models.F("reporting_manager")),
+                name="emp_not_own_manager",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.employee.emp_id} employment"
+
+
+class EmployeeContact(models.Model):
+    employee = models.OneToOneField(Employee, on_delete=models.CASCADE, related_name="contact")
+    mobile = models.CharField(max_length=20, unique=True)
+    alternate_email = models.EmailField(blank=True)
+
+    def __str__(self):
+        return f"{self.employee.emp_id} contact"
+
+
+class EmployeeAddress(models.Model):
+    employee = models.OneToOneField(Employee, on_delete=models.CASCADE, related_name="address")
+    address_line_1 = models.CharField(max_length=150)
+    address_line_2 = models.CharField(max_length=150, blank=True)
+    city = models.CharField(max_length=80)
+    state = models.CharField(max_length=80)
+    postal_code = models.CharField(max_length=10)
+    country = models.CharField(max_length=60, default="India")
+
+    def __str__(self):
+        return f"{self.employee.emp_id} address"
+
+
+class EmployeeDocument(models.Model):
+    DOCUMENT_TYPE_CHOICES = [
+        ("Offer Letter", "Offer Letter"),
+        ("Resume", "Resume"),
+    ]
+
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="documents")
+    document_type = models.CharField(max_length=30, choices=DOCUMENT_TYPE_CHOICES)
+    document_name = models.CharField(max_length=120)
+    file_reference = models.CharField(max_length=255, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["employee__emp_id", "document_type"]
+
+    def __str__(self):
+        return f"{self.employee.emp_id} {self.document_type}"
 
 
 class PurchaseOrder(models.Model):

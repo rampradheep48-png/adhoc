@@ -24,26 +24,27 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
 
   const [editingId, setEditingId] = useState(null);
   const [empId, setEmpId] = useState("");
+  const [nextEmpId, setNextEmpId] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [department, setDepartment] = useState("Engineering");
-  const [designation, setDesignation] = useState("");
   const [saving, setSaving] = useState(false);
 
   const formCardRef = useRef(null);
   const nameInputRef = useRef(null);
 
   const computeNextEmpId = useCallback((list) => {
-    if (!list.length) return "EMP-1001";
     const nums = list
-      .map((e) => parseInt((e.emp_id || "").replace(/\D/g, ""), 10))
+      .map((e) => /^EMP-(\d+)$/i.exec(e.emp_id || ""))
+      .filter(Boolean)
+      .map((match) => parseInt(match[1], 10))
       .filter((n) => !Number.isNaN(n));
     const max = nums.length ? Math.max(...nums) : 1000;
     return `EMP-${max + 1}`;
   }, []);
 
   const loadEmployees = useCallback(
-    async (q = searchQuery, dept = deptFilter) => {
+    async (q = searchQuery, dept = deptFilter, forceSuggestedId = false) => {
       setLoading(true);
       setLoadError("");
       try {
@@ -60,7 +61,9 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
           setTotalAll(data.total_all ?? list.length);
           const uniqueDepts = new Set(list.map((e) => e.department));
           setDeptCount((data.departments || Array.from(uniqueDepts)).length);
-          setEmpId((prev) => (prev || editingId ? prev : computeNextEmpId(list)));
+          const suggestedId = data.next_emp_id || computeNextEmpId(list);
+          setNextEmpId(suggestedId);
+          setEmpId((prev) => (editingId && !forceSuggestedId ? prev : suggestedId));
         } else {
           setLoadError(`Failed to load: ${data.error || "Error"}`);
         }
@@ -87,8 +90,7 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
     setName("");
     setEmail("");
     setDepartment("Engineering");
-    setDesignation("");
-    setEmpId(computeNextEmpId(listOverride || employees));
+    setEmpId(nextEmpId || computeNextEmpId(listOverride || employees));
   }
 
   function startEdit(emp) {
@@ -97,21 +99,19 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
     setName(emp.name || "");
     setEmail(emp.email || "");
     setDepartment(emp.department || "Engineering");
-    setDesignation(emp.designation || "");
     formCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     setTimeout(() => nameInputRef.current?.focus(), 50);
   }
 
   async function handleSubmit(e) {
     e.preventDefault();
+    const isEdit = Boolean(editingId);
     const payload = {
-      emp_id: empId.trim(),
+      emp_id: isEdit ? empId.trim() : "",
       name: name.trim(),
       email: email.trim(),
       department,
-      designation: designation.trim(),
     };
-    const isEdit = Boolean(editingId);
     const url = isEdit
       ? `${API_BASE}/api/employees/${editingId}/`
       : `${API_BASE}/api/employees/`;
@@ -126,13 +126,14 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
       const data = await res.json();
       if (res.ok && data.success) {
         showToast(data.message || (isEdit ? "Employee updated!" : "Employee added!"), "success");
+        const serverNext = data.next_emp_id || "";
+        if (serverNext) setNextEmpId(serverNext);
         setEditingId(null);
         setName("");
         setEmail("");
         setDepartment("Engineering");
-        setDesignation("");
-        setEmpId("");
-        await loadEmployees(searchQuery, deptFilter);
+        setEmpId(serverNext);
+        await loadEmployees(searchQuery, deptFilter, true);
       } else {
         const err = data.errors
           ? Object.values(data.errors).join(" | ")
@@ -238,16 +239,18 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
           <div className="form-grid-5">
             <div className="form-group">
               <label className="form-label" htmlFor="fEmpId">
-                <span>Employee ID</span>
+                <span>{editingId ? "Employee ID" : "Employee ID (Auto)"}</span>
               </label>
               <input
                 type="text"
                 id="fEmpId"
                 className="input-control"
-                placeholder="e.g. EMP-1006"
+                placeholder="Generated automatically"
                 value={empId}
                 onChange={(e) => setEmpId(e.target.value)}
-                required
+                readOnly={!editingId}
+                required={Boolean(editingId)}
+                style={!editingId ? { background: "#f8fafc", fontWeight: 700, color: "var(--accent)", cursor: "default" } : undefined}
               />
             </div>
 
@@ -301,20 +304,6 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
               </select>
             </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="fEmpDesig">
-                <span>Designation</span>
-              </label>
-              <input
-                type="text"
-                id="fEmpDesig"
-                className="input-control"
-                placeholder="e.g. Senior Software Architect"
-                value={designation}
-                onChange={(e) => setDesignation(e.target.value)}
-                required
-              />
-            </div>
           </div>
 
           <div className="form-actions">
@@ -373,26 +362,25 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
               <th>Full Name</th>
               <th>Email Address</th>
               <th>Department</th>
-              <th>Designation</th>
               <th style={{ textAlign: "right" }}>Actions</th>
             </tr>
           </thead>
           <tbody id="empTableBody">
             {loading && !employees.length ? (
               <tr>
-                <td colSpan={6} style={{ textAlign: "center", padding: 32, color: "var(--text-muted)" }}>
+                <td colSpan={5} style={{ textAlign: "center", padding: 32, color: "var(--text-muted)" }}>
                   Loading employees...
                 </td>
               </tr>
             ) : loadError ? (
               <tr>
-                <td colSpan={6} style={{ textAlign: "center", padding: 32, color: "var(--danger)" }}>
+                <td colSpan={5} style={{ textAlign: "center", padding: 32, color: "var(--danger)" }}>
                   {loadError}
                 </td>
               </tr>
             ) : !employees.length ? (
               <tr>
-                <td colSpan={6} style={{ textAlign: "center", padding: 40, color: "var(--text-muted)" }}>
+                <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--text-muted)" }}>
                   <div style={{ fontWeight: 600, fontSize: 15, color: "var(--text-main)", marginBottom: 4 }}>
                     No Employees Found
                   </div>
@@ -434,9 +422,6 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
                     <span className="id-badge" style={{ background: "var(--accent-light)", color: "var(--accent)" }}>
                       {emp.department}
                     </span>
-                  </td>
-                  <td>
-                    <span style={{ fontWeight: 500 }}>{emp.designation}</span>
                   </td>
                   <td style={{ textAlign: "right" }}>
                     <div className="actions-cell">

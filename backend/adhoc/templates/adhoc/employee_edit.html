@@ -49,7 +49,7 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
           <span>Edit Employee #{{ employee.emp_id }}</span>
         </div>
-        <span class="badge-5fields">5 Fields</span>
+        <span class="badge-5fields">Employee Details</span>
       </div>
 
       <form method="POST">
@@ -104,17 +104,6 @@
             {% endif %}
           </div>
 
-          <!-- 5. Designation -->
-          <div class="form-field">
-            <label class="field-label" for="emp_desig_input">
-              <span class="field-num-pill">5</span>
-              <span>Designation</span>
-            </label>
-            {{ form.designation }}
-            {% if form.designation.errors %}
-              <span style="color:var(--emp-danger);font-size:12px">{{ form.designation.errors.0 }}</span>
-            {% endif %}
-          </div>
         </div>
 
         <div class="form-actions">

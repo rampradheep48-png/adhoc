@@ -9,6 +9,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
+from .employee_ids import allocate_next_employee_id, preview_next_employee_id, sync_employee_id_sequence
 from .models import (
     Employee, DEPARTMENT_CHOICES, PurchaseOrder, PurchaseOrderItem, PO_STATUS_CHOICES,
     GoodsReceipt, GoodsReceiptItem, SupplierInvoice, VendorPayment
@@ -292,6 +293,7 @@ def api_employees_list_create(request):
             "success": True,
             "count": qs.count(),
             "total_all": Employee.objects.count(),
+            "next_emp_id": preview_next_employee_id(),
             "departments": departments,
             "employees": [serialize_employee(e) for e in qs],
         })
@@ -309,9 +311,7 @@ def api_employees_list_create(request):
         designation = str(data.get("designation", "")).strip()
 
         errors = {}
-        if not emp_id:
-            errors["emp_id"] = "Employee ID is required."
-        elif Employee.objects.filter(emp_id__iexact=emp_id).exists():
+        if emp_id and Employee.objects.filter(emp_id__iexact=emp_id).exists():
             errors["emp_id"] = f"Employee ID '{emp_id}' already exists."
 
         if not name:
@@ -325,20 +325,22 @@ def api_employees_list_create(request):
         if not department:
             errors["department"] = "Department is required."
 
-        if not designation:
-            errors["designation"] = "Designation is required."
-
         if errors:
             return JsonResponse({"success": False, "errors": errors}, status=400)
 
         try:
-            emp = Employee.objects.create(
-                emp_id=emp_id,
-                name=name,
-                email=email,
-                department=department,
-                designation=designation,
-            )
+            with transaction.atomic():
+                if not emp_id:
+                    emp_id = allocate_next_employee_id()
+                else:
+                    sync_employee_id_sequence(emp_id)
+                emp = Employee.objects.create(
+                    emp_id=emp_id,
+                    name=name,
+                    email=email,
+                    department=department,
+                    designation=designation,
+                )
         except IntegrityError:
             return JsonResponse(
                 {"success": False, "error": f"Employee ID '{emp_id}' or email '{email}' already exists."},
@@ -349,6 +351,7 @@ def api_employees_list_create(request):
             "success": True,
             "message": f"Employee {emp.emp_id} ({emp.name}) added successfully.",
             "employee": serialize_employee(emp),
+            "next_emp_id": preview_next_employee_id(),
         }, status=201)
 
     return HttpResponseNotAllowed(["GET", "POST"])
@@ -401,9 +404,6 @@ def api_employee_detail_update_delete(request, pk):
 
         if not department:
             errors["department"] = "Department is required."
-
-        if not designation:
-            errors["designation"] = "Designation is required."
 
         if errors:
             return JsonResponse({"success": False, "errors": errors}, status=400)

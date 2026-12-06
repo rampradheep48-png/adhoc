@@ -13,6 +13,7 @@ const API_BASE = getApiBase();
 console.log("[Adhoc Enterprise] Connecting to API Backend at:", API_BASE);
 
 let currentEmployees = [];
+let nextEmployeeId = "";
 let currentPurchaseOrders = [];
 let allPurchaseOrders = [];
 let editingEmpId = null;
@@ -95,7 +96,6 @@ const fEmpId = document.getElementById("fEmpId");
 const fEmpName = document.getElementById("fEmpName");
 const fEmpEmail = document.getElementById("fEmpEmail");
 const fEmpDept = document.getElementById("fEmpDept");
-const fEmpDesig = document.getElementById("fEmpDesig");
 const empSearchInput = document.getElementById("empSearchInput");
 const empDeptFilter = document.getElementById("empDeptFilter");
 const empTableBody = document.getElementById("empTableBody");
@@ -525,14 +525,14 @@ async function fetchSidebarCounts() {
 }
 
 // -----------------------------------------------------------------------------
-// MODULE 1: EMPLOYEE MASTER (5 BASIC FIELDS)
+// MODULE 1: EMPLOYEE MASTER
 // -----------------------------------------------------------------------------
 async function loadEmployees() {
   const q = empSearchInput ? empSearchInput.value.trim() : "";
   const dept = empDeptFilter ? empDeptFilter.value : "";
 
   empTableBody.innerHTML = `
-    <tr><td colspan="6" style="text-align:center;padding:32px;color:var(--text-muted)">Loading employees...</td></tr>
+    <tr><td colspan="5" style="text-align:center;padding:32px;color:var(--text-muted)">Loading employees...</td></tr>
   `;
 
   try {
@@ -554,15 +554,16 @@ async function loadEmployees() {
       const uniqueDepts = new Set(currentEmployees.map(e => e.department));
       if (empStatDepts) empStatDepts.textContent = (data.departments || Array.from(uniqueDepts)).length;
 
-      if (!editingEmpId && fEmpId && !fEmpId.value) {
-        suggestNextEmpId();
+      nextEmployeeId = data.next_emp_id || "";
+      if (!editingEmpId && fEmpId) {
+        fEmpId.value = nextEmployeeId;
       }
     } else {
-      empTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--danger)">Failed to load: ${data.error || "Error"}</td></tr>`;
+      empTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--danger)">Failed to load: ${data.error || "Error"}</td></tr>`;
     }
   } catch (err) {
     console.error("Employee load error:", err);
-    empTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--danger)">API connection error.</td></tr>`;
+    empTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--danger)">API connection error.</td></tr>`;
   }
 }
 
@@ -570,9 +571,9 @@ function renderEmpTable(list) {
   if (!list.length) {
     empTableBody.innerHTML = `
       <tr>
-        <td colspan="6" style="text-align:center;padding:40px;color:var(--text-muted)">
+        <td colspan="5" style="text-align:center;padding:40px;color:var(--text-muted)">
           <div style="font-weight:600;font-size:15px;color:var(--text-main);margin-bottom:4px">No Employees Found</div>
-          <div style="font-size:13px">Use the 5-field form above to add an employee.</div>
+          <div style="font-size:13px">Use the form above to add an employee.</div>
         </td>
       </tr>
     `;
@@ -592,10 +593,9 @@ function renderEmpTable(list) {
       </td>
       <td><a href="mailto:${escapeHtml(emp.email)}" style="color:var(--text-sub);text-decoration:none">${escapeHtml(emp.email)}</a></td>
       <td><span class="id-badge" style="background:var(--accent-light);color:var(--accent)">${escapeHtml(emp.department)}</span></td>
-      <td><span style="font-weight:500">${escapeHtml(emp.designation)}</span></td>
       <td style="text-align:right">
         <div class="actions-cell">
-          <button type="button" class="btn btn-secondary" onclick="startEditEmployee(${emp.id})" style="padding:4px 8px;font-size:12px" title="Edit 5 Fields">
+          <button type="button" class="btn btn-secondary" onclick="startEditEmployee(${emp.id})" style="padding:4px 8px;font-size:12px" title="Edit Employee">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
             <span>Edit</span>
           </button>
@@ -613,15 +613,14 @@ if (employeeForm) {
   employeeForm.addEventListener("submit", async (e) => {
     e.preventDefault();
 
+    const isEdit = Boolean(editingEmpId);
     const payload = {
-      emp_id: fEmpId.value.trim(),
+      emp_id: isEdit ? fEmpId.value.trim() : "",
       name: fEmpName.value.trim(),
       email: fEmpEmail.value.trim(),
       department: fEmpDept.value,
-      designation: fEmpDesig.value.trim(),
     };
 
-    const isEdit = Boolean(editingEmpId);
     const url = isEdit ? `${API_BASE}/api/employees/${editingEmpId}/` : `${API_BASE}/api/employees/`;
     const method = isEdit ? "PUT" : "POST";
 
@@ -639,8 +638,12 @@ if (employeeForm) {
       const data = await res.json();
       if (res.ok && data.success) {
         showToast(data.message || (isEdit ? "Employee updated!" : "Employee added!"), "success");
+        if (!isEdit) {
+          const createdId = /^EMP-(\d+)$/i.exec(data.employee?.emp_id || "");
+          if (createdId) nextEmployeeId = `EMP-${Number(createdId[1]) + 1}`;
+        }
         resetEmpForm();
-        loadEmployees();
+        await loadEmployees();
         fetchSidebarCounts();
       } else {
         const err = data.errors ? Object.values(data.errors).join("<br>") : (data.error || "Save failed.");
@@ -664,7 +667,7 @@ window.startEditEmployee = function (id) {
   fEmpName.value = emp.name;
   fEmpEmail.value = emp.email;
   fEmpDept.value = emp.department;
-  fEmpDesig.value = emp.designation;
+  fEmpId.readOnly = false;
 
   empFormTitle.textContent = `Edit Employee #${emp.emp_id}`;
   saveEmpBtnText.textContent = "Update Employee";
@@ -701,6 +704,7 @@ window.deleteEmployee = async function (id, empId, name) {
 function resetEmpForm() {
   editingEmpId = null;
   employeeForm.reset();
+  fEmpId.readOnly = true;
   empFormTitle.innerHTML = "Employee Master";
   saveEmpBtnText.textContent = "Save Employee Record";
   empEditingBadge.style.display = "none";
@@ -710,15 +714,7 @@ function resetEmpForm() {
 if (clearEmpBtn) clearEmpBtn.addEventListener("click", resetEmpForm);
 
 function suggestNextEmpId() {
-  if (!currentEmployees.length) {
-    fEmpId.value = "EMP-1001";
-    return;
-  }
-  const nums = currentEmployees
-    .map(e => parseInt((e.emp_id || "").replace(/\D/g, ""), 10))
-    .filter(n => !isNaN(n));
-  const max = nums.length ? Math.max(...nums) : 1000;
-  fEmpId.value = `EMP-${max + 1}`;
+  fEmpId.value = nextEmployeeId;
 }
 
 if (empSearchInput) {
