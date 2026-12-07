@@ -43,7 +43,7 @@ def run_suite():
     print(f"=== STARTING COMPLETE PROCUREMENT E2E TEST SUITE (RUN {ts}) ===")
 
     # 1. Verify Admin Lite Preservation & Strict 403 Block on Procurement
-    c_lite = login_as("employee", "employee1")
+    c_lite = login_as("Admin lite", "adhoc_owner_Admin_lite@123")
     r_po = c_lite.get("/api/purchase-orders/")
     assert r_po.status_code == 200, f"Admin Lite existing Purchase module broken: {r_po.status_code}"
     r_proc_blocked = c_lite.get("/api/procurement/requisitions/")
@@ -51,14 +51,14 @@ def run_suite():
     print("[PASS] 1. Admin Lite preserves existing Purchase module (200) and is strictly blocked from Procurement (403).")
 
     # Clients for all operational roles
-    c_admin = login_as("admin", "admin123")
-    c_req = login_as("requester", "requester123")
-    c_hod = login_as("hod", "hod123")
-    c_head = login_as("prochead", "prochead123")
-    c_off1 = login_as("procofficer", "procofficer123")
+    c_admin = login_as("admin", "adhoc_owner_Admin@123")
+    c_req = login_as("requester", "adhoc_owner _req@123")
+    c_hod = login_as("hod", "adhoc_owner _hod@123")
+    c_head = login_as("prochead", "adhoc_owner _pro_head@123")
+    c_off1 = login_as("procofficer", "adhoc_owner _pro_officer@123")
     c_off2 = login_as("officer2", "officer123")
-    c_acc = login_as("accountant", "accountant123")
-    c_store = login_as("store", "store123")
+    c_acc = login_as("accountant", "adhoc_owner _accountant@123")
+    c_store = login_as("store", "adhoc_owner _store@123")
 
     # 2. Module 1: Requester creates PR Draft -> edits -> submits -> PR PDF
     due_date = str(datetime.date.today() + datetime.timedelta(days=20))

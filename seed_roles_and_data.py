@@ -2,6 +2,7 @@ import os
 import django
 from decimal import Decimal
 from datetime import date, timedelta
+from django.utils import timezone
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "adhoc_site.settings")
 django.setup()
@@ -29,7 +30,7 @@ def run_seed():
     users_data = [
         {
             "username": "admin",
-            "password": "admin123",
+            "password": "adhoc_owner_Admin@123",
             "email": "admin@adhoc.corp",
             "first_name": "Chief",
             "last_name": "Administrator",
@@ -41,7 +42,7 @@ def run_seed():
         },
         {
             "username": "employee",
-            "password": "employee1",
+            "password": "adhoc_owner_Admin_lite@123",
             "email": "employee@adhoc.corp",
             "first_name": "John",
             "last_name": "Storeman",
@@ -53,7 +54,7 @@ def run_seed():
         },
         {
             "username": "admin_lite",
-            "password": "adminlite1",
+            "password": "adhoc_owner_Admin_lite@123",
             "email": "adminlite@adhoc.corp",
             "first_name": "Alex",
             "last_name": "Clerk",
@@ -65,7 +66,7 @@ def run_seed():
         },
         {
             "username": "requester",
-            "password": "requester123",
+            "password": "adhoc_owner _req@123",
             "email": "requester@adhoc.corp",
             "first_name": "Priya",
             "last_name": "Sharma",
@@ -89,7 +90,7 @@ def run_seed():
         },
         {
             "username": "hod",
-            "password": "hod123",
+            "password": "adhoc_owner _hod@123",
             "email": "hod@adhoc.corp",
             "first_name": "Dr. Arvind",
             "last_name": "Kumar",
@@ -101,7 +102,7 @@ def run_seed():
         },
         {
             "username": "prochead",
-            "password": "prochead123",
+            "password": "adhoc_owner _pro_head@123",
             "email": "prochead@adhoc.corp",
             "first_name": "Vikram",
             "last_name": "Singhania",
@@ -113,7 +114,7 @@ def run_seed():
         },
         {
             "username": "procofficer",
-            "password": "procofficer123",
+            "password": "adhoc_owner _pro_officer@123",
             "email": "procofficer@adhoc.corp",
             "first_name": "Ananya",
             "last_name": "Iyer",
@@ -149,7 +150,7 @@ def run_seed():
         },
         {
             "username": "accountant",
-            "password": "accountant123",
+            "password": "adhoc_owner _accountant@123",
             "email": "accountant@adhoc.corp",
             "first_name": "Rohan",
             "last_name": "Gupta",
@@ -161,7 +162,7 @@ def run_seed():
         },
         {
             "username": "store",
-            "password": "store123",
+            "password": "adhoc_owner _store@123",
             "email": "store@adhoc.corp",
             "first_name": "Manoj",
             "last_name": "Tiwari",
@@ -327,7 +328,7 @@ def run_seed():
             "urgency": "Standard",
             "hod_approval_status": "Approved",
             "hod_remarks": "Approved. Essential ergonomic setup within departmental capex limits.",
-            "hod_decision_date": date.today(),
+            "hod_decision_date": timezone.now(),
             "hod_user": u_hod,
             "assignment_status": "Unassigned",
         }
@@ -397,7 +398,7 @@ def run_seed():
             "urgency": "Critical",
             "hod_approval_status": "Approved",
             "hod_remarks": "Approved unanimously by IT Steering Committee.",
-            "hod_decision_date": date.today(),
+            "hod_decision_date": timezone.now(),
             "hod_user": u_hod,
             "assigned_officer": u_officer,
             "assignment_status": "Assigned",
