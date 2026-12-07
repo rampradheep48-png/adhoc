@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { API_BASE, apiFetch, formatINR } from "../../utils/api";
 import ProcModal from "./ProcModal";
+import ProcPoTab from "./ProcPoTab";
 import StatusBadge from "./StatusBadge";
 
 const PR_STATUSES = [
@@ -469,6 +470,9 @@ export default function ProcRequisitionsTab({
   const future = new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0];
   const canCreate = role === "ADMIN" || role === "REQUESTER";
 
+  // Sub-section inside Purchase Request: Purchase Order (default) vs Purchase Requisition
+  const [subMode, setSubMode] = useState("po");
+
   // Section 1: Inline Request Product Needed Form
   const [reqTitle, setReqTitle] = useState("");
   const [dept, setDept] = useState("Engineering");
@@ -596,6 +600,48 @@ export default function ProcRequisitionsTab({
 
   return (
     <>
+      <div className="purchase-subnav-container" style={{ marginBottom: 18 }}>
+        <div className="purchase-subnav-buttons">
+          <button
+            type="button"
+            className={`btn-purchase-sub ${subMode === "po" ? "active" : ""}`}
+            id="btnPrSubPurchaseOrder"
+            onClick={() => setSubMode("po")}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+            <span>Purchase Order</span>
+          </button>
+          <button
+            type="button"
+            className={`btn-purchase-sub ${subMode === "pr" ? "active" : ""}`}
+            id="btnPrSubRequisition"
+            onClick={() => setSubMode("pr")}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <line x1="7" y1="9" x2="17" y2="9" />
+              <line x1="7" y1="13" x2="17" y2="13" />
+              <line x1="7" y1="17" x2="13" y2="17" />
+            </svg>
+            <span>Purchase Requisition</span>
+          </button>
+        </div>
+      </div>
+
+      {subMode === "po" ? (
+        <ProcPoTab
+          role={role}
+          reloadNonce={reloadNonce}
+          onReloadAll={onReloadAll}
+          showToast={showToast}
+        />
+      ) : (
+        <>
       {/* 1. FIRST: Make Request for Product(s) Needed */}
       {canCreate && (
         <section className="form-card" style={{ marginBottom: 18 }}>
@@ -1087,6 +1133,8 @@ export default function ProcRequisitionsTab({
           </div>
         </div>
       </div>
+        </>
+      )}
     </>
   );
 }

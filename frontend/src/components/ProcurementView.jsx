@@ -17,8 +17,8 @@ import ProcAuditTab from "./procurement/ProcAuditTab";
 import ProcUsersTab from "./procurement/ProcUsersTab";
 
 export const PROCUREMENT_TABS = [
-  { id: "requisitions", label: "Purchase Requisitions", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT"] },
-  { id: "hod", label: "HOD PR Approval", roles: ["ADMIN", "HOD"] },
+  { id: "requisitions", label: "Purchase Request", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT"] },
+  { id: "hod", label: "HOD Approval", roles: ["ADMIN", "HOD"] },
   { id: "head", label: "Procurement Team & Assign", roles: ["ADMIN", "PROCUREMENT_HEAD"] },
   { id: "rfq", label: "RFQ & Quotations", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"] },
   { id: "techeval", label: "Technical Evaluation", roles: ["ADMIN", "REQUESTER", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
