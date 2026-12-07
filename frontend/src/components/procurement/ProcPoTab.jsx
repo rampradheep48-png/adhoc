@@ -53,10 +53,10 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
   const canHodReview = ["HOD", "ADMIN"].includes(role);
   const canAssignTeam = ["HOD", "PROCUREMENT_HEAD", "ADMIN"].includes(role);
 
-  const [activeSection, setActiveSection] = useState(() => (canCreate ? "po-form" : "po-list"));
+  const [activeSection, setActiveSection] = useState(() => (canCreate ? "po-form" : "ordered-products"));
   useEffect(() => {
     if (!canCreate && activeSection === "po-form") {
-      setActiveSection("po-list");
+      setActiveSection("ordered-products");
     }
   }, [canCreate, activeSection]);
 
@@ -87,8 +87,6 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
   // HOD-approved PR -> PO Modal State
   const [poModalReq, setPoModalReq] = useState(null);
   const [productSearch, setProductSearch] = useState("");
-  const [poSearch, setPoSearch] = useState("");
-  const [poStatusFilter, setPoStatusFilter] = useState("");
   const [poDue, setPoDue] = useState("");
   const [poPay, setPoPay] = useState("Net 30 Days");
   const [poShip, setPoShip] = useState(
@@ -126,20 +124,6 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
   const officers = (data && data.officers) || [];
   const ready = (data && data.ready_for_po) || [];
   const pos = (data && data.purchase_orders) || [];
-
-  const filteredPos = useMemo(() => {
-    const q = poSearch.trim().toLowerCase();
-    return pos.filter((p) => {
-      if (poStatusFilter && p.status !== poStatusFilter) return false;
-      if (!q) return true;
-      return (
-        (p.po_number || "").toLowerCase().includes(q) ||
-        (p.pr_number || "").toLowerCase().includes(q) ||
-        (p.vendor_name || "").toLowerCase().includes(q) ||
-        (p.pr_title || "").toLowerCase().includes(q)
-      );
-    });
-  }, [pos, poSearch, poStatusFilter]);
 
   const poStats = useMemo(() => {
     const totalSpend = pos.reduce((s, p) => s + (parseFloat(p.total_amount) || 0), 0);
@@ -448,22 +432,6 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
               <span>Purchase Order</span>
             </button>
           )}
-          <button
-            type="button"
-            className={`btn-purchase-sub ${activeSection === "po-list" ? "active" : ""}`}
-            id="btnPoSecList"
-            onClick={() => setActiveSection("po-list")}
-          >
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="8" y1="6" x2="21" y2="6" />
-              <line x1="8" y1="12" x2="21" y2="12" />
-              <line x1="8" y1="18" x2="21" y2="18" />
-              <line x1="3" y1="6" x2="3.01" y2="6" />
-              <line x1="3" y1="12" x2="3.01" y2="12" />
-              <line x1="3" y1="18" x2="3.01" y2="18" />
-            </svg>
-            <span>List of Purchase Orders ({pos.length})</span>
-          </button>
           <button
             type="button"
             className={`btn-purchase-sub ${activeSection === "ordered-products" ? "active" : ""}`}
@@ -818,156 +786,6 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
         </form>
       )}
 
-      {activeSection === "po-list" && (
-      <div className="proc-section-card">
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 10,
-            marginBottom: 12,
-          }}
-        >
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-            List of Purchase Orders ({filteredPos.length})
-          </h3>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input
-              type="text"
-              className="input-control"
-              style={{ width: 220 }}
-              placeholder="Search PO #, PR #, Supplier..."
-              value={poSearch}
-              onChange={(e) => setPoSearch(e.target.value)}
-            />
-            <select
-              className="input-control"
-              style={{ width: 190 }}
-              value={poStatusFilter}
-              onChange={(e) => setPoStatusFilter(e.target.value)}
-            >
-              <option value="">All Statuses</option>
-              <option value="Pending HOD Approval">Pending HOD Approval</option>
-              <option value="Approved">Approved</option>
-              <option value="Draft">Draft</option>
-              <option value="Issued">Issued</option>
-              <option value="Partially Fulfilled">Partially Fulfilled</option>
-              <option value="Fulfilled">Fulfilled</option>
-              <option value="Cancelled">Cancelled</option>
-            </select>
-          </div>
-        </div>
-        <div className="table-responsive">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>PO #</th>
-                <th>Order / PR #</th>
-                <th>Supplier</th>
-                <th>Total (INR)</th>
-                <th>HOD Approval</th>
-                <th>Procurement Team</th>
-                <th>PO Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredPos.length ? (
-                filteredPos.map((p) => {
-                  const isHodPending = p.hod_approval_status === "Pending";
-                  const canShowReviewAssign =
-                    (isHodPending && canHodReview) ||
-                    (!isHodPending && p.hod_approval_status === "Approved" && canAssignTeam);
-                  const canDoIssue =
-                    canIssuePo &&
-                    p.final_hod_approval_status === "Approved" &&
-                    (p.status === "Draft" || p.status === "Approved");
-                  return (
-                    <tr key={p.id}>
-                      <td>
-                        <span className="id-badge">{p.po_number}</span>
-                      </td>
-                      <td>
-                        <div>
-                          <strong>{p.pr_title}</strong>
-                        </div>
-                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                          {p.pr_number} &middot; {p.department}
-                        </div>
-                      </td>
-                      <td>
-                        <strong>{p.vendor_name}</strong>
-                      </td>
-                      <td className="amount-text">
-                        <strong>{p.total_amount_formatted}</strong>
-                      </td>
-                      <td>
-                        <StatusBadge status={p.hod_approval_status || "Pending"} />
-                      </td>
-                      <td>
-                        {p.assigned_officer ? (
-                          <span style={{ fontWeight: 600, color: "var(--text-main)" }}>
-                            {p.assigned_officer}
-                          </span>
-                        ) : (
-                          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Unassigned</span>
-                        )}
-                      </td>
-                      <td>
-                        <StatusBadge status={p.status} />
-                      </td>
-                      <td className="actions-cell" style={{ whiteSpace: "nowrap" }}>
-                        <div className="actions-wrapper">
-                          <a
-                            className="btn btn-secondary btn-sm"
-                            href={`${API_BASE}/api/procurement/purchase-orders/${p.id}/pdf/`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            PO PDF
-                          </a>
-                          {canShowReviewAssign && (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={() => openAssignModal(p)}
-                            >
-                              {isHodPending
-                                ? "HOD Approve & Assign"
-                                : p.assigned_officer
-                                ? "Reassign Team"
-                                : "Assign Team"}
-                            </button>
-                          )}
-                          {canDoIssue && (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={() => issuePoNow(p.id)}
-                            >
-                              Issue PO
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={8} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
-                    No Purchase Orders created yet.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      )}
-
       {activeSection === "ordered-products" && (
       <div className="proc-section-card">
         <div
@@ -1032,50 +850,99 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                     <th>Specs</th>
                     <th>PO #</th>
                     <th>Supplier</th>
+                    <th>HOD Approval</th>
+                    <th>Procurement Team</th>
                     <th>Status</th>
-                    <th>PO PDF</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {orderedItems.length ? (
-                    orderedItems.map((row) => (
-                      <tr key={row.key}>
-                        <td>
-                          <strong>{row.item_name}</strong>
-                        </td>
-                        <td>{row.category}</td>
-                        <td>
-                          <strong>{row.quantity}</strong> {row.unit_measure}
-                        </td>
-                        <td className="amount-text">{row.unit_price_formatted}</td>
-                        <td className="amount-text">
-                          <strong>{row.line_total_formatted}</strong>
-                        </td>
-                        <td style={{ fontSize: 11.5, color: "var(--text-muted)", maxWidth: 180 }}>
-                          {row.specifications}
-                        </td>
-                        <td>
-                          <span className="id-badge">{row.po.po_number}</span>
-                        </td>
-                        <td>{row.po.vendor_name}</td>
-                        <td>
-                          <StatusBadge status={row.po.status} />
-                        </td>
-                        <td>
-                          <a
-                            className="btn btn-secondary btn-sm"
-                            href={`${API_BASE}/api/procurement/purchase-orders/${row.po.id}/pdf/`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            PO PDF
-                          </a>
-                        </td>
-                      </tr>
-                    ))
+                    orderedItems.map((row) => {
+                      const p = row.po;
+                      const isHodPending = p.hod_approval_status === "Pending";
+                      const canShowReviewAssign =
+                        (isHodPending && canHodReview) ||
+                        (!isHodPending && p.hod_approval_status === "Approved" && canAssignTeam);
+                      const canDoIssue =
+                        canIssuePo &&
+                        p.final_hod_approval_status === "Approved" &&
+                        (p.status === "Draft" || p.status === "Approved");
+                      return (
+                        <tr key={row.key}>
+                          <td>
+                            <strong>{row.item_name}</strong>
+                          </td>
+                          <td>{row.category}</td>
+                          <td>
+                            <strong>{row.quantity}</strong> {row.unit_measure}
+                          </td>
+                          <td className="amount-text">{row.unit_price_formatted}</td>
+                          <td className="amount-text">
+                            <strong>{row.line_total_formatted}</strong>
+                          </td>
+                          <td style={{ fontSize: 11.5, color: "var(--text-muted)", maxWidth: 180 }}>
+                            {row.specifications}
+                          </td>
+                          <td>
+                            <span className="id-badge">{p.po_number}</span>
+                          </td>
+                          <td>{p.vendor_name}</td>
+                          <td>
+                            <StatusBadge status={p.hod_approval_status || "Pending"} />
+                          </td>
+                          <td>
+                            {p.assigned_officer ? (
+                              <span style={{ fontWeight: 600, color: "var(--text-main)" }}>
+                                {p.assigned_officer}
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Unassigned</span>
+                            )}
+                          </td>
+                          <td>
+                            <StatusBadge status={p.status} />
+                          </td>
+                          <td className="actions-cell" style={{ whiteSpace: "nowrap" }}>
+                            <div className="actions-wrapper">
+                              <a
+                                className="btn btn-secondary btn-sm"
+                                href={`${API_BASE}/api/procurement/purchase-orders/${p.id}/pdf/`}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                PO PDF
+                              </a>
+                              {canShowReviewAssign && (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => openAssignModal(p)}
+                                >
+                                  {isHodPending
+                                    ? "HOD Approve & Assign"
+                                    : p.assigned_officer
+                                    ? "Reassign Team"
+                                    : "Assign Team"}
+                                </button>
+                              )}
+                              {canDoIssue && (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => issuePoNow(p.id)}
+                                >
+                                  Issue PO
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   ) : (
                     <tr>
-                      <td colSpan={10} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
+                      <td colSpan={12} style={{ textAlign: "center", padding: 20, color: "var(--text-muted)" }}>
                         No ordered products found.
                       </td>
                     </tr>
