@@ -542,6 +542,13 @@ def serialize_proc_po(po: ProcurementPO) -> dict:
         "total_amount": float(po.total_amount),
         "total_amount_formatted": format_inr(po.total_amount),
         "authorized_by": po.authorized_by,
+        "created_by_name": (po.created_by.get_full_name() or po.created_by.username) if po.created_by else req.requester_name,
+        "hod_approval_status": req.hod_approval_status,
+        "hod_approved_by": (req.hod_user.get_full_name() or req.hod_user.username) if req.hod_user else None,
+        "hod_remarks": req.hod_remarks,
+        "assigned_officer": (req.assigned_officer.get_full_name() or req.assigned_officer.username) if req.assigned_officer else None,
+        "assigned_officer_id": req.assigned_officer_id,
+        "assignment_status": req.assignment_status,
         "final_hod_approved_by": (req.final_hod_user.get_full_name() or req.final_hod_user.username) if req.final_hod_user else None,
         "final_hod_approval_status": req.final_hod_approval_status,
         "status": po.status,
@@ -718,6 +725,9 @@ def serialize_requisition_summary(req: PurchaseRequisition) -> dict:
         "final_hod_remarks": req.final_hod_remarks,
         "final_hod_decision_date": req.final_hod_decision_date.strftime("%Y-%m-%d %H:%M") if req.final_hod_decision_date else None,
         "final_hod_user": (req.final_hod_user.get_full_name() or req.final_hod_user.username) if req.final_hod_user else None,
+        "po_id": req.procurement_po.id if getattr(req, "procurement_po", None) else None,
+        "po_number": req.procurement_po.po_number if getattr(req, "procurement_po", None) else None,
+        "po_status": req.procurement_po.status if getattr(req, "procurement_po", None) else None,
         "created_at": req.created_at.strftime("%Y-%m-%d %H:%M") if req.created_at else "",
         "updated_at": req.updated_at.strftime("%Y-%m-%d %H:%M") if req.updated_at else "",
     }
@@ -1148,19 +1158,33 @@ def api_hod_pending(request):
     qs = PurchaseRequisition.objects.filter(
         status__in=["Pending HOD Approval", "Pending Dept Approval"],
         hod_approval_status="Pending",
-    ).select_related("selected_vendor", "requester_user").prefetch_related("items").order_by("-id")
+    ).select_related("selected_vendor", "requester_user", "assigned_officer", "procurement_po").prefetch_related("items").order_by("-id")
 
     profile = getattr(request.user, "profile", None)
     if role == "HOD" and profile and profile.department:
-        qs = qs.filter(Q(department__iexact=profile.department) | Q(department=""))
+        qs = qs.filter(Q(department__iexact=profile.department) | Q(department="") | Q(procurement_po__isnull=False))
 
     all_hod = PurchaseRequisition.objects.all()
     if role == "HOD" and profile and profile.department:
-        all_hod = all_hod.filter(Q(department__iexact=profile.department) | Q(department=""))
+        all_hod = all_hod.filter(Q(department__iexact=profile.department) | Q(department="") | Q(procurement_po__isnull=False))
 
     total_val = qs.aggregate(total=Sum("estimated_total_cost"))["total"] or Decimal("0.00")
-    approved_qs = all_hod.filter(hod_approval_status="Approved").order_by("-hod_decision_date", "-id")
-    rejected_qs = all_hod.filter(hod_approval_status="Rejected").order_by("-hod_decision_date", "-id")
+    approved_qs = all_hod.filter(hod_approval_status="Approved").select_related("selected_vendor", "requester_user", "assigned_officer", "procurement_po").prefetch_related("items").order_by("-hod_decision_date", "-id")
+    rejected_qs = all_hod.filter(hod_approval_status="Rejected").select_related("selected_vendor", "requester_user", "assigned_officer", "procurement_po").prefetch_related("items").order_by("-hod_decision_date", "-id")
+
+    officer_profiles = UserProfile.objects.filter(role="PROCUREMENT_OFFICER", user__is_active=True).select_related("user")
+    officers = [
+        {
+            "id": p.user.id,
+            "username": p.user.username,
+            "name": p.user.get_full_name() or p.user.username,
+            "email": p.user.email,
+            "department": p.department,
+            "designation": p.designation,
+            "active_tasks_count": PurchaseRequisition.objects.filter(assigned_officer=p.user, assignment_status="Assigned").count(),
+        }
+        for p in officer_profiles
+    ]
 
     return JsonResponse({
         "success": True,
@@ -1173,6 +1197,7 @@ def api_hod_pending(request):
         },
         "pending_requisitions": [serialize_requisition_summary(r) for r in qs],
         "rejected_requisitions": [serialize_requisition_summary(r) for r in rejected_qs[:30]],
+        "officers": officers,
     })
 
 
@@ -1180,10 +1205,10 @@ def api_hod_pending(request):
 @role_required("HOD", "ADMIN")
 def api_hod_approved(request):
     role = get_user_role(request.user)
-    qs = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("selected_vendor", "requester_user").prefetch_related("items").order_by("-hod_decision_date", "-id")
+    qs = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("selected_vendor", "requester_user", "assigned_officer", "procurement_po").prefetch_related("items").order_by("-hod_decision_date", "-id")
     profile = getattr(request.user, "profile", None)
     if role == "HOD" and profile and profile.department:
-        qs = qs.filter(Q(department__iexact=profile.department) | Q(department=""))
+        qs = qs.filter(Q(department__iexact=profile.department) | Q(department="") | Q(procurement_po__isnull=False))
     items = [serialize_requisition_summary(r) for r in qs[:50]]
     return JsonResponse({"success": True, "count": len(items), "approved_requisitions": items})
 
@@ -1199,7 +1224,19 @@ def api_hod_approve(request, pk):
 
     body = _parse_json_body(request)
     comments = (body.get("comments") or body.get("remarks") or "Approved by Department Head.").strip()
+    officer_id = body.get("officer_id")
+    priority = (body.get("priority") or req.urgency or "Standard").strip()
+    instructions = (body.get("instructions") or comments or "").strip()
+    exp_date = body.get("expected_completion_date") or body.get("target_date") or None
     approver_name = request.user.get_full_name() or request.user.username
+
+    assigned_officer = None
+    if officer_id:
+        assigned_officer = get_object_or_404(User, pk=officer_id)
+        if get_user_role(assigned_officer) not in ("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ADMIN"):
+            return JsonResponse({"success": False, "error": "Selected user does not belong to the Procurement Team."}, status=400)
+
+    linked_po = getattr(req, "procurement_po", None)
 
     with transaction.atomic():
         old_status = req.status
@@ -1207,9 +1244,26 @@ def api_hod_approve(request, pk):
         req.hod_remarks = comments
         req.hod_decision_date = timezone.now()
         req.hod_user = request.user
-        req.status = "HOD Approved"
-        req.current_step = 3
-        req.assignment_status = "Unassigned"
+        req.urgency = priority
+
+        if linked_po:
+            req.final_hod_approval_status = "Approved"
+            req.final_hod_user = request.user
+            req.final_hod_decision_date = timezone.now()
+            req.final_hod_remarks = comments
+            linked_po.approved_by = request.user
+            linked_po.status = "Approved"
+            linked_po.save(update_fields=["approved_by", "status"])
+
+        if assigned_officer:
+            req.assigned_officer = assigned_officer
+            req.assignment_status = "Assigned"
+            req.status = "Officer Assigned"
+            req.current_step = 4
+        else:
+            req.status = "HOD Approved"
+            req.current_step = 3
+            req.assignment_status = "Unassigned"
         req.save()
 
         DepartmentApproval.objects.update_or_create(
@@ -1224,21 +1278,57 @@ def api_hod_approve(request, pk):
                 "signed_record_ref": f"HOD-PR-{req.requisition_id}",
             },
         )
-        record_workflow_transition(req, 2, 3, old_status, "HOD Approved", "Approved", comments, approver_name)
+        record_workflow_transition(req, 2, req.current_step, old_status, req.status, "Approved", comments, approver_name)
         log_audit(req, 2, "HOD Approved PR", approver_name, "HOD", f"Approved and forwarded to Procurement Team. Remarks: {comments}")
 
-    notify_roles(
-        ["PROCUREMENT_HEAD"],
-        req,
-        f"HOD Approved PR Ready for Assignment: {req.requisition_id}",
-        f"PR {req.requisition_id} ({req.title}) approved by HOD {approver_name}. Assign a Procurement Officer.",
-        "HOD_PR_APPROVED",
-        "head",
-    )
-    if req.requester_user:
-        create_notification([req.requester_user], req, f"PR Approved by HOD: {req.requisition_id}", f"Your PR {req.requisition_id} has been approved by HOD and forwarded to Procurement.", "HOD_PR_APPROVED", "requisitions")
+        if assigned_officer:
+            officer_name = assigned_officer.get_full_name() or assigned_officer.username
+            ProcurementAssignment.objects.create(
+                requisition=req,
+                assigned_by=request.user,
+                assigned_officer=assigned_officer,
+                priority=priority,
+                instructions=instructions,
+                expected_completion_date=exp_date if exp_date else None,
+                assignment_status="Active",
+            )
+            log_audit(req, 4, "HOD Assigned Procurement Team", approver_name, "HOD", f"Assigned to {officer_name}. Instructions: {instructions}")
 
-    return JsonResponse({"success": True, "message": f"PR {req.requisition_id} approved and forwarded to Procurement Team.", "requisition": serialize_requisition_summary(req)})
+    label_ref = f"Purchase Order {linked_po.po_number}" if linked_po else f"PR {req.requisition_id}"
+    if assigned_officer:
+        officer_name = assigned_officer.get_full_name() or assigned_officer.username
+        create_notification(
+            [assigned_officer],
+            req,
+            f"Assigned by HOD: {label_ref}",
+            f"HOD {approver_name} approved {label_ref} ({req.title}) and assigned it to you.",
+            "OFFICER_ASSIGNED",
+            "po" if linked_po else "officer",
+        )
+        notify_roles(
+            ["PROCUREMENT_HEAD"],
+            req,
+            f"HOD Approved & Assigned: {label_ref}",
+            f"HOD {approver_name} approved {label_ref} and assigned {officer_name}.",
+            "HOD_PR_APPROVED",
+            "head",
+        )
+        msg = f"{label_ref} approved by HOD and assigned to {officer_name}."
+    else:
+        notify_roles(
+            ["PROCUREMENT_HEAD"],
+            req,
+            f"HOD Approved & Ready for Team Assignment: {label_ref}",
+            f"{label_ref} ({req.title}) approved by HOD {approver_name}. Assign a Procurement Officer.",
+            "HOD_PR_APPROVED",
+            "head",
+        )
+        msg = f"PR {req.requisition_id} approved and forwarded to Procurement Team." if not linked_po else f"{label_ref} approved and forwarded to Procurement Team."
+
+    if req.requester_user:
+        create_notification([req.requester_user], req, f"Approved by HOD: {label_ref}", f"Your {label_ref} has been approved by HOD.", "HOD_PR_APPROVED", "po" if linked_po else "requisitions")
+
+    return JsonResponse({"success": True, "message": msg, "requisition": serialize_requisition_summary(req)})
 
 
 @csrf_exempt
@@ -1265,6 +1355,11 @@ def api_hod_reject(request, pk):
         req.status = "HOD Rejected"
         req.current_step = 2
         req.save()
+
+        linked_po = getattr(req, "procurement_po", None)
+        if linked_po:
+            linked_po.status = "Cancelled"
+            linked_po.save(update_fields=["status"])
 
         DepartmentApproval.objects.update_or_create(
             requisition=req,
@@ -1311,9 +1406,9 @@ def api_hod_clarify(request, pk):
 # MODULE 3: PROCUREMENT TEAM & OFFICER ASSIGNMENT
 # -----------------------------------------------------------------------------
 @csrf_exempt
-@role_required("PROCUREMENT_HEAD", "ADMIN")
+@role_required("PROCUREMENT_HEAD", "HOD", "ADMIN")
 def api_head_approved_prs(request):
-    hod_approved = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("assigned_officer", "selected_vendor", "requester_user").prefetch_related("items")
+    hod_approved = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("assigned_officer", "selected_vendor", "requester_user", "procurement_po").prefetch_related("items")
     unassigned_qs = hod_approved.filter(Q(assigned_officer__isnull=True) | Q(assignment_status__in=["Unassigned", "Reassigned"]))
     assigned_qs = hod_approved.filter(assigned_officer__isnull=False, assignment_status="Assigned")
 
@@ -1389,7 +1484,7 @@ def api_officers_list(request):
 
 
 @csrf_exempt
-@role_required("PROCUREMENT_HEAD", "ADMIN")
+@role_required("PROCUREMENT_HEAD", "HOD", "ADMIN")
 def api_assign_officer(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
@@ -1404,8 +1499,8 @@ def api_assign_officer(request):
         return JsonResponse({"success": False, "error": "Cannot assign officer before HOD PR approval."}, status=400)
 
     officer = get_object_or_404(User, pk=officer_id)
-    if get_user_role(officer) not in ("PROCUREMENT_OFFICER", "ADMIN"):
-        return JsonResponse({"success": False, "error": "Selected user does not have PROCUREMENT_OFFICER role."}, status=400)
+    if get_user_role(officer) not in ("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ADMIN"):
+        return JsonResponse({"success": False, "error": "Selected user does not have a Procurement Team role."}, status=400)
 
     priority = body.get("priority", req.urgency or "Standard")
     instructions = (body.get("instructions") or body.get("notes") or "").strip()
@@ -1431,16 +1526,17 @@ def api_assign_officer(request):
             assignment_status="Active",
         )
         head_name = request.user.get_full_name() or request.user.username
+        actor_role_label = "HOD" if get_user_role(request.user) == "HOD" else "Procurement Head"
         officer_name = officer.get_full_name() or officer.username
-        log_audit(req, 4, "Assigned to Procurement Officer", head_name, "Procurement Head", f"Assigned to {officer_name}. Instructions: {instructions}")
+        log_audit(req, 4, "Assigned to Procurement Officer", head_name, actor_role_label, f"Assigned to {officer_name}. Instructions: {instructions}")
         record_workflow_transition(req, 3, 4, old_status, req.status, "Assigned", f"Assigned to {officer_name}", head_name)
 
-    create_notification([officer], req, f"New PR Assigned: {req.requisition_id}", f"Procurement Head assigned {req.requisition_id} ({req.title}) to you. Instructions: {instructions or 'Proceed with RFQ.'}", "OFFICER_ASSIGNED", "officer")
+    create_notification([officer], req, f"New PR Assigned: {req.requisition_id}", f"{actor_role_label} assigned {req.requisition_id} ({req.title}) to you. Instructions: {instructions or 'Proceed with procurement.'}", "OFFICER_ASSIGNED", "officer")
     return JsonResponse({"success": True, "message": f"PR {req.requisition_id} assigned to {officer_name}.", "assignment_id": assignment.id, "requisition": serialize_requisition_summary(req)})
 
 
 @csrf_exempt
-@role_required("PROCUREMENT_HEAD", "ADMIN")
+@role_required("PROCUREMENT_HEAD", "HOD", "ADMIN")
 def api_reassign_officer(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
@@ -2527,31 +2623,55 @@ def api_final_hod_decide(request, pk):
 # MODULE 10: PURCHASE ORDER (PO) CREATION & ISSUANCE
 # -----------------------------------------------------------------------------
 @csrf_exempt
-@role_required("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "STORE_USER", "ADMIN")
+@role_required("REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "STORE_USER", "ADMIN")
 def api_proc_pos_list(request):
     role = get_user_role(request.user)
     if request.method == "GET":
-        pos = ProcurementPO.objects.select_related("requisition", "vendor", "approved_quotation").all().order_by("-id")
-        ready_prs = PurchaseRequisition.objects.filter(final_hod_approval_status="Approved", status="Ready for PO").filter(procurement_po__isnull=True).order_by("-id")
+        pos = ProcurementPO.objects.select_related(
+            "requisition",
+            "requisition__assigned_officer",
+            "requisition__hod_user",
+            "requisition__final_hod_user",
+            "vendor",
+            "approved_quotation",
+            "created_by",
+        ).prefetch_related("po_items", "requisition__items", "grns").all().order_by("-id")
+        ready_prs = PurchaseRequisition.objects.filter(
+            final_hod_approval_status="Approved", status="Ready for PO"
+        ).filter(procurement_po__isnull=True).select_related("selected_vendor", "requester_user", "final_hod_user").prefetch_related("items").order_by("-id")
 
         if role == "PROCUREMENT_OFFICER":
-            pos = pos.filter(requisition__assigned_officer=request.user)
+            pos = pos.filter(Q(requisition__assigned_officer=request.user) | Q(requisition__requester_user=request.user))
             ready_prs = ready_prs.filter(assigned_officer=request.user)
+        elif role == "REQUESTER":
+            pos = pos.filter(requisition__requester_user=request.user)
+            ready_prs = ready_prs.none()
         elif role == "STORE_USER":
             pos = pos.filter(status__in=["Issued", "Partially Fulfilled", "Fulfilled"])
 
         vendors_list = [serialize_vendor(v) for v in ProcurementVendor.objects.filter(is_approved=True).order_by("name")]
+        officers_list = [
+            {
+                "id": p.user.id,
+                "username": p.user.username,
+                "name": p.user.get_full_name() or p.user.username,
+                "department": p.department,
+                "designation": p.designation,
+            }
+            for p in UserProfile.objects.filter(role="PROCUREMENT_OFFICER", user__is_active=True).select_related("user")
+        ]
         return JsonResponse({
             "success": True,
             "purchase_orders": [serialize_proc_po(p) for p in pos],
             "ready_for_po": [serialize_requisition_detail(r) for r in ready_prs],
             "vendors": vendors_list,
+            "officers": officers_list,
         })
 
     elif request.method == "POST":
-        if role not in ("ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"):
+        if role not in ("ADMIN", "REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"):
             return JsonResponse(
-                {"success": False, "error": "Only Admin, Procurement Officers, or Procurement Head can create direct Purchase Orders."},
+                {"success": False, "error": "You do not have permission to submit Purchase Orders."},
                 status=403,
             )
 
@@ -2643,10 +2763,12 @@ def api_proc_pos_list(request):
         disc_amt = min(disc_amt, after_tax)
         total_amt = max(Decimal("0.00"), after_tax - disc_amt + addl)
 
-        issue_now = bool(body.get("issue_immediately", True))
+        submit_for_hod = bool(body.get("submit_for_hod", False)) or (role not in ("ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"))
+        issue_now = False if submit_for_hod else bool(body.get("issue_immediately", True))
         explicit_po_num = (body.get("po_number") or "").strip()
         actor_name = request.user.get_full_name() or request.user.username
-        dept_name = request.user.profile.department if hasattr(request.user, "profile") and request.user.profile else "Procurement"
+        profile_dept = request.user.profile.department if hasattr(request.user, "profile") and request.user.profile else "Procurement"
+        dept_name = (body.get("department") or profile_dept or "Engineering").strip()
 
         po = None
         for _ in range(12):
@@ -2654,29 +2776,56 @@ def api_proc_pos_list(request):
             po_num = explicit_po_num or next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4)
             try:
                 with transaction.atomic():
+                    if submit_for_hod:
+                        req_status = "Pending HOD Approval"
+                        req_step = 2
+                        hod_status = "Pending"
+                        hod_usr = None
+                        hod_dt = None
+                        asg_officer = None
+                        asg_status = "Unassigned"
+                        proc_app_status = "Pending"
+                        proc_head_usr = None
+                        fin_hod_status = "Pending"
+                        fin_hod_usr = None
+                        po_status = "Pending HOD Approval"
+                    else:
+                        req_status = "PO Issued" if issue_now else "Ready for PO"
+                        req_step = 12 if issue_now else 11
+                        hod_status = "Approved"
+                        hod_usr = request.user
+                        hod_dt = timezone.now()
+                        asg_officer = request.user
+                        asg_status = "Assigned"
+                        proc_app_status = "Approved"
+                        proc_head_usr = request.user
+                        fin_hod_status = "Approved"
+                        fin_hod_usr = request.user
+                        po_status = "Issued" if issue_now else "Draft"
+
                     req = PurchaseRequisition.objects.create(
                         requisition_id=pr_num,
-                        title=(body.get("title") or f"Direct Order: {parsed_items[0]['item_name']}").strip()[:200],
+                        title=(body.get("title") or f"Order: {parsed_items[0]['item_name']}").strip()[:200],
                         requester_user=request.user,
                         requester_name=actor_name,
                         department=dept_name,
                         requisition_date=issue_date,
                         required_delivery_date=due_date,
-                        urgency="Standard",
+                        urgency=(body.get("priority") or "Standard").strip(),
                         reason_for_purchase=parsed_items[0]["category"],
-                        business_justification=(body.get("notes") or f"Direct Purchase Order {po_num} placed with {vendor.name}.").strip(),
-                        status="PO Issued" if issue_now else "Ready for PO",
-                        current_step=12 if issue_now else 11,
-                        hod_approval_status="Approved",
-                        hod_user=request.user,
-                        hod_decision_date=timezone.now(),
-                        assigned_officer=request.user,
-                        assignment_status="Assigned",
+                        business_justification=(body.get("notes") or f"Purchase Order {po_num} placed with {vendor.name}.").strip(),
+                        status=req_status,
+                        current_step=req_step,
+                        hod_approval_status=hod_status,
+                        hod_user=hod_usr,
+                        hod_decision_date=hod_dt,
+                        assigned_officer=asg_officer,
+                        assignment_status=asg_status,
                         selected_vendor=vendor,
-                        procurement_approval_status="Approved",
-                        procurement_head_user=request.user,
-                        final_hod_approval_status="Approved",
-                        final_hod_user=request.user,
+                        procurement_approval_status=proc_app_status,
+                        procurement_head_user=proc_head_usr,
+                        final_hod_approval_status=fin_hod_status,
+                        final_hod_user=fin_hod_usr,
                         estimated_total_cost=total_amt,
                     )
                     for it in parsed_items:
@@ -2708,13 +2857,13 @@ def api_proc_pos_list(request):
                         total_amount=total_amt,
                         authorized_by=actor_name,
                         created_by=request.user,
-                        approved_by=request.user,
-                        status="Issued" if issue_now else "Draft",
+                        approved_by=None if submit_for_hod else request.user,
+                        status=po_status,
                         issued_at=timezone.now() if issue_now else None,
                         shipping_address=(body.get("shipping_address") or "Adhoc Enterprise Corp, Receiving Dock A, Tech Park, Bengaluru 560066").strip(),
                         billing_address=(body.get("billing_address") or "Adhoc Enterprise Corp Accounts Payable, Tech Park, Bengaluru 560066").strip(),
                         terms_and_conditions=(body.get("terms_and_conditions") or "1. Quote PO number on all delivery notes and invoices.\n2. Goods subject to quality inspection on receipt.\n3. Payment released after 3-way match verification.").strip(),
-                        notes=(body.get("notes") or f"Direct Purchase Order created for {vendor.name}").strip(),
+                        notes=(body.get("notes") or f"Purchase Order created for {vendor.name}").strip(),
                     )
                     for it in parsed_items:
                         it_gst = (it["net_line"] * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
@@ -2732,14 +2881,32 @@ def api_proc_pos_list(request):
                             line_total=it["net_line"] + it_gst,
                         )
 
-                    action_label = "Direct Purchase Order Issued" if issue_now else "Direct Purchase Order Saved as Draft"
-                    log_audit(req, 11 if issue_now else 10, action_label, actor_name, role, f"{po.po_number} ordered from {vendor.name} for {format_inr(total_amt)}.")
+                    action_label = (
+                        "Purchase Order Submitted for HOD Review"
+                        if submit_for_hod
+                        else ("Direct Purchase Order Issued" if issue_now else "Direct Purchase Order Saved as Draft")
+                    )
+                    log_audit(req, 2 if submit_for_hod else (11 if issue_now else 10), action_label, actor_name, role, f"{po.po_number} ordered from {vendor.name} for {format_inr(total_amt)}.")
                 break
             except IntegrityError:
                 if explicit_po_num and ProcurementPO.objects.filter(po_number__iexact=explicit_po_num).exists():
                     return JsonResponse({"success": False, "error": f"PO Number '{explicit_po_num}' already exists."}, status=400)
         if not po:
             return JsonResponse({"success": False, "error": "Could not allocate unique PO number."}, status=500)
+
+        if submit_for_hod:
+            notify_roles(
+                ["HOD"],
+                po.requisition,
+                f"Purchase Order Awaiting HOD Approval: {po.po_number}",
+                f"{actor_name} submitted Purchase Order {po.po_number} for {vendor.name} ({format_inr(total_amt)}). Review and assign Procurement Team.",
+                "PO_PENDING_HOD",
+                "hod",
+            )
+            return JsonResponse(
+                {"success": True, "message": f"Purchase Order {po.po_number} submitted for HOD review.", "purchase_order": serialize_proc_po(po)},
+                status=201,
+            )
 
         if issue_now:
             notify_roles(["STORE_USER"], po.requisition, f"New Purchase Order Issued: {po.po_number}", f"PO {po.po_number} issued to {vendor.name} ({format_inr(total_amt)}).", "PO_ISSUED", "grn")

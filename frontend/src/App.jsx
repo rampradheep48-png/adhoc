@@ -10,11 +10,13 @@ import DashboardView from "./components/DashboardView";
 import PurchaseView from "./components/PurchaseView";
 import AccountingView from "./components/AccountingView";
 import ProcurementView, { PROCUREMENT_TABS } from "./components/ProcurementView";
+import ProcPoTab from "./components/procurement/ProcPoTab";
 
 const HASH_MAP = {
   dashboard: "dashboard",
   employees: "employees",
   vendors: "vendor-master",
+  proc_po: "purchase-order",
   po: "purchase-orders",
   accounting: "accounting",
   procurement: "procurement",
@@ -63,7 +65,7 @@ export default function App() {
     (target, userOverride = null) => {
       const u = userOverride || currentUserRef.current;
       const rCode = getRoleCode(u);
-      if (target === "procurement" && (rCode === "ADMIN_LITE" || u?.role === "admin_lite")) {
+      if ((target === "procurement" || target === "proc_po") && (rCode === "ADMIN_LITE" || u?.role === "admin_lite")) {
         showToast(
           "Access Denied: Full Procurement Management is blocked for Admin Lite accounts. Admin Lite only accesses Employee Master, Purchase, and Accounting.",
           "error"
@@ -95,6 +97,8 @@ export default function App() {
       const hash = window.location.hash;
       if (hash === "#procurement" && rCode !== "ADMIN_LITE") {
         switchView("procurement", user);
+      } else if (hash === "#purchase-order" && rCode !== "ADMIN_LITE") {
+        switchView("proc_po", user);
       } else if (hash === "#accounting") {
         switchView("accounting", user);
       } else if (hash === "#employees") {
@@ -199,6 +203,7 @@ export default function App() {
     if (currentView === "dashboard") return "Dashboard & Reports";
     if (currentView === "employees") return "Employee Master Screen";
     if (currentView === "vendors") return "Vendor Master Screen";
+    if (currentView === "proc_po") return "Purchase Order";
     if (currentView === "accounting") return "Accounting — 3-Way Reconciliation & Company Payments";
     if (currentView === "procurement") return "Enterprise Procurement Management — 14-Stage Workflow";
     if (currentView === "po") {
@@ -259,6 +264,20 @@ export default function App() {
             refreshTrigger={refreshTrigger}
             showToast={showToast}
           />
+
+          {currentView === "proc_po" && getRoleCode(currentUser) !== "ADMIN_LITE" && (
+            <main className="main-content screen-view active" id="viewProcPurchaseOrder">
+              <ProcPoTab
+                role={getRoleCode(currentUser)}
+                reloadNonce={refreshTrigger}
+                onReloadAll={() => {
+                  setRefreshTrigger((n) => n + 1);
+                  loadNotifications();
+                }}
+                showToast={showToast}
+              />
+            </main>
+          )}
 
           <PurchaseView
             active={currentView === "po" && getRoleCode(currentUser) === "ADMIN_LITE"}

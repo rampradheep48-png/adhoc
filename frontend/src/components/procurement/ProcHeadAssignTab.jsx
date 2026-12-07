@@ -175,7 +175,7 @@ export default function ProcHeadAssignTab({ reloadNonce, onReloadAll, showToast 
                 <option value="">-- Select HOD-Approved PR --</option>
                 {combined.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.requisition_id} — {r.title} ({r.assigned_officer || "Unassigned"})
+                    {r.po_number ? `${r.po_number} / ` : ""}{r.requisition_id} — {r.title} ({r.assigned_officer || "Unassigned"})
                   </option>
                 ))}
               </select>
@@ -372,6 +372,13 @@ export default function ProcHeadAssignTab({ reloadNonce, onReloadAll, showToast 
                   return (
                     <tr key={r.id}>
                       <td>
+                        {r.po_number && (
+                          <div style={{ marginBottom: 4 }}>
+                            <span className="id-badge" style={{ background: "#dbeafe", color: "#1d4ed8" }}>
+                              {r.po_number}
+                            </span>
+                          </div>
+                        )}
                         <span className="id-badge">{r.requisition_id}</span>
                       </td>
                       <td>

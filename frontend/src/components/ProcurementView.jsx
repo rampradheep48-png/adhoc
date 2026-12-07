@@ -26,7 +26,7 @@ export const PROCUREMENT_TABS = [
   { id: "cs", label: "Comparative Statement", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"] },
   { id: "procapproval", label: "Procurement Approval", roles: ["ADMIN", "PROCUREMENT_HEAD"] },
   { id: "finalhod", label: "Final HOD Approval", roles: ["ADMIN", "HOD"] },
-  { id: "po", label: "Order", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "STORE_USER"] },
+  { id: "po", label: "Purchase Order", roles: ["ADMIN", "REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "STORE_USER"] },
   { id: "grn", label: "Goods Received", roles: ["ADMIN", "STORE_USER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ACCOUNTANT"] },
   { id: "invoices", label: "Supplier Invoice Entry", roles: ["ADMIN", "ACCOUNTANT", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
   { id: "vendors", label: "Vendors", roles: ["ADMIN", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
@@ -219,7 +219,7 @@ export default function ProcurementView({
           />
         )}
         {activeTab === "hod" && (
-          <ProcHodTab reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />
+          <ProcHodTab role={role} reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />
         )}
         {activeTab === "head" && (
           <ProcHeadAssignTab reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />

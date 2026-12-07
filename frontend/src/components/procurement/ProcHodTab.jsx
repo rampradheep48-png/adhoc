@@ -8,6 +8,12 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
   const [approvedRes, setApprovedRes] = useState(null);
   const [reviewReq, setReviewReq] = useState(null);
   const [remarks, setRemarks] = useState("");
+  const [selectedOfficerId, setSelectedOfficerId] = useState("");
+  const [assignPriority, setAssignPriority] = useState("Standard");
+  const [teamModalReq, setTeamModalReq] = useState(null);
+  const [teamOfficerId, setTeamOfficerId] = useState("");
+  const [teamPriority, setTeamPriority] = useState("Standard");
+  const [teamRemarks, setTeamRemarks] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -43,12 +49,62 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
   const pending = (pendingRes && pendingRes.pending_requisitions) || [];
   const approved = (approvedRes && approvedRes.approved_requisitions) || [];
   const rejected = (pendingRes && pendingRes.rejected_requisitions) || [];
+  const officers = (pendingRes && pendingRes.officers) || [];
 
   async function openDecision(prId) {
     try {
       const res = await apiFetch(`/api/procurement/requisitions/${prId}/`);
       setRemarks("");
+      setSelectedOfficerId(officers[0] ? String(officers[0].id) : "");
+      setAssignPriority(res.requisition?.urgency || "Standard");
       setReviewReq(res.requisition);
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
+  function openTeamAssignModal(r) {
+    setTeamModalReq(r);
+    setTeamOfficerId(
+      r.assigned_officer_id
+        ? String(r.assigned_officer_id)
+        : officers[0]
+        ? String(officers[0].id)
+        : ""
+    );
+    setTeamPriority(r.urgency || "Standard");
+    setTeamRemarks("");
+  }
+
+  async function confirmTeamAssign() {
+    if (!teamModalReq) return;
+    if (!teamOfficerId) return showToast("Please select a Procurement Officer.", "error");
+    const isReassign = Boolean(teamModalReq.assigned_officer_id);
+    try {
+      if (isReassign) {
+        const res = await apiFetch("/api/procurement/head/reassign/", {
+          method: "POST",
+          body: JSON.stringify({
+            requisition_id: teamModalReq.id,
+            new_officer_id: parseInt(teamOfficerId, 10),
+            reassignment_reason: teamRemarks.trim() || "Reassigned by HOD",
+          }),
+        });
+        showToast(res.message, "success");
+      } else {
+        const res = await apiFetch("/api/procurement/head/assign/", {
+          method: "POST",
+          body: JSON.stringify({
+            requisition_id: teamModalReq.id,
+            officer_id: parseInt(teamOfficerId, 10),
+            priority: teamPriority,
+            instructions: teamRemarks.trim(),
+          }),
+        });
+        showToast(res.message, "success");
+      }
+      setTeamModalReq(null);
+      onReloadAll();
     } catch (e) {
       showToast(e.message, "error");
     }
@@ -68,7 +124,12 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
           : `/api/procurement/hod/${reviewReq.id}/clarify/`;
       const body =
         type === "approve"
-          ? { comments: text }
+          ? {
+              comments: text,
+              officer_id: selectedOfficerId ? parseInt(selectedOfficerId, 10) : null,
+              priority: assignPriority,
+              instructions: text,
+            }
           : type === "reject"
           ? { reason: text }
           : { clarification_notes: text };
@@ -131,15 +192,15 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
             </svg>
             <span>
               {reviewReq
-                ? `HOD Review & Decision — ${reviewReq.requisition_id} (${reviewReq.title})`
-                : "HOD Requisition Review & Decision"}
+                ? `HOD Review & Assign — ${reviewReq.po_number ? `${reviewReq.po_number} (${reviewReq.requisition_id})` : reviewReq.requisition_id} (${reviewReq.title})`
+                : "HOD Purchase Order & Requisition Review"}
             </span>
           </div>
           {pending.length > 0 && (
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <select
                 className="input-control"
-                style={{ minWidth: 260, fontSize: 13 }}
+                style={{ minWidth: 280, fontSize: 13 }}
                 value={reviewReq ? String(reviewReq.id) : ""}
                 onChange={(e) => {
                   const id = e.target.value;
@@ -147,10 +208,10 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
                   else setReviewReq(null);
                 }}
               >
-                <option value="">-- Select Pending PR to Review --</option>
+                <option value="">-- Select Pending Order / PR to Review --</option>
                 {pending.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.requisition_id} — {p.title} ({p.estimated_total_cost_formatted})
+                    {p.po_number ? `${p.po_number} / ` : ""}{p.requisition_id} — {p.title} ({p.estimated_total_cost_formatted})
                   </option>
                 ))}
               </select>
@@ -221,15 +282,44 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
               </table>
             </div>
 
-            <div>
-              <label className="form-label">HOD Decision Comments / Rejection Reason *</label>
-              <textarea
-                className="input-control"
-                rows={2}
-                placeholder="Mandatory for Rejection or Clarification Request..."
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-              />
+            <div className="form-grid-po" style={{ marginBottom: 12 }}>
+              <div className="form-group">
+                <label className="form-label">Assign Procurement Team (Officer)</label>
+                <select
+                  className="input-control"
+                  value={selectedOfficerId}
+                  onChange={(e) => setSelectedOfficerId(e.target.value)}
+                >
+                  <option value="">-- Leave Unassigned (Send to Procurement Head) --</option>
+                  {officers.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name} (@{o.username}) — Active tasks: {o.active_tasks_count}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Priority</label>
+                <select
+                  className="input-control"
+                  value={assignPriority}
+                  onChange={(e) => setAssignPriority(e.target.value)}
+                >
+                  <option>Standard</option>
+                  <option>Urgent</option>
+                  <option>Critical</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ gridColumn: "span 2" }}>
+                <label className="form-label">HOD Decision Comments / Instructions</label>
+                <input
+                  type="text"
+                  className="input-control"
+                  placeholder="Approval remarks / team instructions (mandatory if rejecting)..."
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                />
+              </div>
             </div>
 
             <div className="form-actions-row" style={{ marginTop: 12 }}>
@@ -240,10 +330,12 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
                 Request Clarification
               </button>
               <button type="button" className="btn btn-danger" onClick={() => decide("reject")}>
-                Reject PR
+                Reject
               </button>
               <button type="button" className="btn btn-primary" onClick={() => decide("approve")}>
-                Approve &amp; Forward to Procurement Team
+                {selectedOfficerId
+                  ? "Approve & Assign Procurement Team"
+                  : "Approve & Forward to Procurement Team"}
               </button>
             </div>
           </div>
@@ -330,17 +422,17 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
 
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 700 }}>
-          Requisitions Awaiting HOD Approval
+          Purchase Orders &amp; Requisitions Awaiting HOD Approval
         </h3>
         <div className="table-responsive">
           <table className="data-table">
             <thead>
               <tr>
-                <th>PR #</th>
+                <th>PO # / PR #</th>
                 <th>Title &amp; Items</th>
                 <th>Requester</th>
                 <th>Dept / Cost Centre</th>
-                <th>Req. Date</th>
+                <th>Delivery Date</th>
                 <th>Est. Value</th>
                 <th>Action</th>
               </tr>
@@ -350,10 +442,22 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
                 pending.map((r) => (
                   <tr key={r.id}>
                     <td>
+                      {r.po_number && (
+                        <div style={{ marginBottom: 4 }}>
+                          <span className="id-badge" style={{ background: "#dbeafe", color: "#1d4ed8" }}>
+                            {r.po_number}
+                          </span>
+                        </div>
+                      )}
                       <span className="id-badge">{r.requisition_id}</span>
                     </td>
                     <td>
                       <strong>{r.title}</strong> ({r.items_count || 0} items)
+                      {r.selected_vendor && (
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          Supplier: {r.selected_vendor.name}
+                        </div>
+                      )}
                     </td>
                     <td>{r.requester_name}</td>
                     <td>
@@ -369,7 +473,7 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
                         className="btn btn-primary btn-sm"
                         onClick={() => openDecision(r.id)}
                       >
-                        Review &amp; Decide
+                        Review &amp; Assign Team
                       </button>
                     </td>
                   </tr>
@@ -377,7 +481,7 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
               ) : (
                 <tr>
                   <td colSpan={7} style={{ textAlign: "center", padding: 24, color: "var(--text-muted)" }}>
-                    No pending PRs awaiting HOD approval.
+                    No pending Purchase Orders or PRs awaiting HOD approval.
                   </td>
                 </tr>
               )}
@@ -386,35 +490,54 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 16 }}>
         <div className="proc-section-card" style={{ marginBottom: 0 }}>
           <h4 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>
-            Approved PRs (Forwarded to Procurement Team)
+            Approved Orders &amp; PRs — Procurement Team Assignment
           </h4>
           <table className="data-table">
             <thead>
               <tr>
-                <th>PR #</th>
+                <th>PO # / PR #</th>
                 <th>Title</th>
                 <th>Est. Value</th>
-                <th>Status</th>
+                <th>Assigned Team</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
               {approved.length ? (
-                approved.slice(0, 12).map((r) => (
+                approved.slice(0, 15).map((r) => (
                   <tr key={r.id}>
-                    <td>{r.requisition_id}</td>
+                    <td>
+                      {r.po_number && (
+                        <div style={{ marginBottom: 2 }}>
+                          <span className="id-badge" style={{ background: "#dbeafe", color: "#1d4ed8" }}>
+                            {r.po_number}
+                          </span>
+                        </div>
+                      )}
+                      <span style={{ fontSize: 12 }}>{r.requisition_id}</span>
+                    </td>
                     <td>{r.title}</td>
                     <td className="amount-text">{r.estimated_total_cost_formatted}</td>
                     <td>
-                      <StatusBadge status={r.status} />
+                      <strong>{r.assigned_officer || "Unassigned"}</strong>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className={`btn btn-${r.assigned_officer_id ? "secondary" : "primary"} btn-sm`}
+                        onClick={() => openTeamAssignModal(r)}
+                      >
+                        {r.assigned_officer_id ? "Reassign" : "Assign Team"}
+                      </button>
                     </td>
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan={4}>None yet</td>
+                  <td colSpan={5}>None yet</td>
                 </tr>
               )}
             </tbody>
@@ -422,11 +545,11 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
         </div>
 
         <div className="proc-section-card" style={{ marginBottom: 0 }}>
-          <h4 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>Rejected PRs</h4>
+          <h4 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>Rejected Orders / PRs</h4>
           <table className="data-table">
             <thead>
               <tr>
-                <th>PR #</th>
+                <th>PR / PO #</th>
                 <th>Title</th>
                 <th>Reason</th>
               </tr>
@@ -435,7 +558,7 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
               {rejected.length ? (
                 rejected.slice(0, 12).map((r) => (
                   <tr key={r.id}>
-                    <td>{r.requisition_id}</td>
+                    <td>{r.po_number || r.requisition_id}</td>
                     <td>{r.title}</td>
                     <td>{r.hod_remarks}</td>
                   </tr>
@@ -449,6 +572,72 @@ export default function ProcHodTab({ reloadNonce, onReloadAll, showToast }) {
           </table>
         </div>
       </div>
+
+      <ProcModal
+        open={Boolean(teamModalReq)}
+        badge="HOD PROCUREMENT TEAM ASSIGNMENT"
+        title={
+          teamModalReq
+            ? `Assign Procurement Team — ${teamModalReq.po_number || teamModalReq.requisition_id}`
+            : ""
+        }
+        subtitle={teamModalReq ? `${teamModalReq.title} (${teamModalReq.estimated_total_cost_formatted})` : ""}
+        wide={false}
+        onClose={() => setTeamModalReq(null)}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setTeamModalReq(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={confirmTeamAssign}>
+              {teamModalReq?.assigned_officer_id ? "Reassign Officer" : "Assign Officer"}
+            </button>
+          </>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div>
+            <label className="form-label">Select Procurement Officer *</label>
+            <select
+              className="input-control"
+              value={teamOfficerId}
+              onChange={(e) => setTeamOfficerId(e.target.value)}
+            >
+              {officers.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name} (@{o.username}) — Active tasks: {o.active_tasks_count}
+                </option>
+              ))}
+            </select>
+          </div>
+          {!teamModalReq?.assigned_officer_id && (
+            <div>
+              <label className="form-label">Priority</label>
+              <select
+                className="input-control"
+                value={teamPriority}
+                onChange={(e) => setTeamPriority(e.target.value)}
+              >
+                <option>Standard</option>
+                <option>Urgent</option>
+                <option>Critical</option>
+              </select>
+            </div>
+          )}
+          <div>
+            <label className="form-label">
+              {teamModalReq?.assigned_officer_id ? "Reassignment Reason" : "Assignment Instructions"}
+            </label>
+            <textarea
+              className="input-control"
+              rows={2}
+              placeholder="Instructions or reason for assignment..."
+              value={teamRemarks}
+              onChange={(e) => setTeamRemarks(e.target.value)}
+            />
+          </div>
+        </div>
+      </ProcModal>
     </>
   );
 }

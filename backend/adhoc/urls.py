@@ -11,6 +11,7 @@ urlpatterns = [
     path("employees/", views.serve_frontend_index, name="frontend_employees"),
     path("vendor-master/", views.serve_frontend_index, name="frontend_vendor_master"),
     path("purchase/", views.serve_frontend_index, name="frontend_purchase"),
+    path("purchase-order/", views.serve_frontend_index, name="frontend_proc_po"),
     path("purchase-orders/", views.serve_frontend_index, name="frontend_purchase_orders"),
     path("accounting/", views.serve_frontend_index, name="frontend_accounting"),
     path("procurement/", views.serve_frontend_index, name="frontend_procurement"),
