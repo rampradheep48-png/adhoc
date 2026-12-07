@@ -134,15 +134,20 @@ def format_inr(val) -> str:
 
 def next_sequential_code(model_cls, field_name: str, prefix: str, width: int = 4) -> str:
     """Return the next unused sequential code starting with `prefix`."""
-    existing = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).values_list(field_name, flat=True)
+    existing = list(
+        model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).values_list(field_name, flat=True)
+    )
     max_num = 0
     plen = len(prefix)
+    existing_set = set()
     for val in existing:
-        tail = str(val)[plen:]
+        sval = str(val)
+        existing_set.add(sval)
+        tail = sval[plen:]
         if tail.isdigit():
             max_num = max(max_num, int(tail))
-    candidate = max(max_num + 1, model_cls.objects.count() + 1)
-    while model_cls.objects.filter(**{field_name: f"{prefix}{candidate:0{width}d}"}).exists():
+    candidate = max_num + 1
+    while f"{prefix}{candidate:0{width}d}" in existing_set:
         candidate += 1
     return f"{prefix}{candidate:0{width}d}"
 
@@ -184,18 +189,21 @@ def create_notification(recipient, req, title: str, message: str, event_type: st
     if not recipient:
         return None
     if isinstance(recipient, (list, tuple, set)):
-        created = []
-        for r in recipient:
-            if r and getattr(r, "is_active", True):
-                created.append(ProcurementNotification.objects.create(
-                    recipient=r,
-                    requisition=req,
-                    title=title[:180],
-                    message=message,
-                    event_type=event_type[:60],
-                    target_screen=target_screen[:60],
-                ))
-        return created
+        objs = [
+            ProcurementNotification(
+                recipient=r,
+                requisition=req,
+                title=title[:180],
+                message=message,
+                event_type=event_type[:60],
+                target_screen=target_screen[:60],
+            )
+            for r in recipient
+            if r and getattr(r, "is_active", True)
+        ]
+        if not objs:
+            return []
+        return ProcurementNotification.objects.bulk_create(objs)
     if not getattr(recipient, "is_active", True):
         return None
     return ProcurementNotification.objects.create(
@@ -214,6 +222,7 @@ def notify_roles(roles, req, title: str, message: str, event_type: str = "WORKFL
     roles_upper = {r.upper() for r in roles}
     recipients = User.objects.filter(is_active=True).select_related("profile")
     sent_ids = set()
+    target_users = []
     for u in recipients:
         u_role = "ADMIN" if (u.is_superuser or u.username.lower() == "admin") else (u.profile.role.upper() if hasattr(u, "profile") and u.profile else "")
         if u_role in roles_upper and u.id not in sent_ids:
@@ -221,8 +230,10 @@ def notify_roles(roles, req, title: str, message: str, event_type: str = "WORKFL
                 u_dept = (u.profile.department or "").strip().lower() if hasattr(u, "profile") and u.profile else ""
                 if u_dept and u_dept != department.strip().lower():
                     continue
-            create_notification(u, req, title, message, event_type, target_screen)
+            target_users.append(u)
             sent_ids.add(u.id)
+    if target_users:
+        create_notification(target_users, req, title, message, event_type, target_screen)
 
 
 @transaction.atomic
@@ -335,7 +346,7 @@ def confirm_grn_and_update_stock(grn_id: int, actor_user) -> ProcurementGRN:
                 continue
 
     # Check partial vs full PO fulfillment across all confirmed GRNs
-    total_po_ordered = sum(pi.quantity for pi in po.po_items.all()) or grn.ordered_quantity or 1
+    total_po_ordered = sum(pi.quantity for pi in po_items_by_id.values()) or grn.ordered_quantity or 1
     prior_accepted = sum(g.accepted_quantity for g in po.grns.filter(stock_updated=True))
     total_accepted_now = prior_accepted + int(grn.accepted_quantity or 0)
     is_partial = total_accepted_now < total_po_ordered
