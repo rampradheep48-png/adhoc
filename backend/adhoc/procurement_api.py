@@ -2662,6 +2662,7 @@ def api_proc_pos_list(request):
         ]
         return JsonResponse({
             "success": True,
+            "next_po_number": next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4),
             "purchase_orders": [serialize_proc_po(p) for p in pos],
             "ready_for_po": [serialize_requisition_detail(r) for r in ready_prs],
             "vendors": vendors_list,
@@ -2904,7 +2905,12 @@ def api_proc_pos_list(request):
                 "hod",
             )
             return JsonResponse(
-                {"success": True, "message": f"Purchase Order {po.po_number} submitted for HOD review.", "purchase_order": serialize_proc_po(po)},
+                {
+                    "success": True,
+                    "message": f"Purchase Order {po.po_number} submitted for HOD review.",
+                    "purchase_order": serialize_proc_po(po),
+                    "next_po_number": next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4),
+                },
                 status=201,
             )
 
@@ -2912,7 +2918,12 @@ def api_proc_pos_list(request):
             notify_roles(["STORE_USER"], po.requisition, f"New Purchase Order Issued: {po.po_number}", f"PO {po.po_number} issued to {vendor.name} ({format_inr(total_amt)}).", "PO_ISSUED", "grn")
 
         return JsonResponse(
-            {"success": True, "message": f"Purchase Order {po.po_number} {'issued' if issue_now else 'saved as draft'}.", "purchase_order": serialize_proc_po(po)},
+            {
+                "success": True,
+                "message": f"Purchase Order {po.po_number} {'issued' if issue_now else 'saved as draft'}.",
+                "purchase_order": serialize_proc_po(po),
+                "next_po_number": next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4),
+            },
             status=201,
         )
 

@@ -109,6 +109,9 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
           setData(res);
           const vList = res.vendors || [];
           setVendorSelect((prev) => prev || (vList[0] ? String(vList[0].id) : "__custom__"));
+          if (res.next_po_number) {
+            setDirectPoNum(res.next_po_number);
+          }
         }
       })
       .catch((e) => {
@@ -210,7 +213,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
     setPlacingOrder(true);
     try {
       const payload = {
-        po_number: directPoNum.trim(),
+        po_number: "",
         department: orderDept,
         order_date: orderDate,
         delivery_due_date: deliveryDueDate,
@@ -235,7 +238,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
         body: JSON.stringify(payload),
       });
       showToast(res.message || "Purchase Order created!", "success");
-      setDirectPoNum("");
+      setDirectPoNum(res.next_po_number || "");
       setCustomVendorName("");
       setOrderNotes("");
       setDiscountValue(0);
@@ -558,13 +561,17 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">PO Number (Optional)</label>
+                  <label className="form-label" htmlFor="fProcPoNumber">
+                    PO Number
+                  </label>
                   <input
+                    id="fProcPoNumber"
                     type="text"
                     className="input-control"
-                    placeholder="Generated automatically (PO-PROC-2026-...)"
+                    placeholder="Generated automatically"
                     value={directPoNum}
-                    onChange={(e) => setDirectPoNum(e.target.value)}
+                    readOnly
+                    style={{ background: "#f8fafc", fontWeight: 700, color: "var(--accent)", cursor: "default" }}
                   />
                 </div>
 
