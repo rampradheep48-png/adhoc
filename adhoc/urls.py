@@ -9,6 +9,7 @@ urlpatterns = [
     # Frontend SPA
     path("", views.serve_frontend_index, name="home"),
     path("employees/", views.serve_frontend_index, name="frontend_employees"),
+    path("vendor-master/", views.serve_frontend_index, name="frontend_vendor_master"),
     path("purchase/", views.serve_frontend_index, name="frontend_purchase"),
     path("purchase-orders/", views.serve_frontend_index, name="frontend_purchase_orders"),
     path("accounting/", views.serve_frontend_index, name="frontend_accounting"),
@@ -38,6 +39,10 @@ urlpatterns = [
     path("api/employees/", api_views.api_employees_list_create, name="api_employees"),
     path("api/employees/<int:pk>/", api_views.api_employee_detail_update_delete, name="api_employee_detail"),
     path("api/departments/", api_views.api_departments, name="api_departments"),
+
+    # REST APIs: Vendor Master
+    path("api/vendor-master/", api_views.api_vendor_master_list_create, name="api_vendor_master"),
+    path("api/vendor-master/<int:pk>/", api_views.api_vendor_master_detail_update_delete, name="api_vendor_master_detail"),
 
     # REST APIs: Existing Purchase Module (Preserved for Admin & Admin Lite)
     path("api/purchase-orders/", api_views.api_po_list_create, name="api_po_list_create"),

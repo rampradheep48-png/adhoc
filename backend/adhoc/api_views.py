@@ -1,6 +1,6 @@
 import datetime
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 from django.shortcuts import get_object_or_404
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseNotAllowed, FileResponse, Http404
@@ -12,7 +12,7 @@ from django.db.models import Q, Sum
 from .employee_ids import allocate_next_employee_id, preview_next_employee_id, sync_employee_id_sequence
 from .models import (
     Employee, DEPARTMENT_CHOICES, PurchaseOrder, PurchaseOrderItem, PO_STATUS_CHOICES,
-    GoodsReceipt, GoodsReceiptItem, SupplierInvoice, VendorPayment
+    GoodsReceipt, GoodsReceiptItem, SupplierInvoice, VendorPayment, ProcurementVendor
 )
 from .procurement_engine import next_sequential_code
 
@@ -1922,5 +1922,270 @@ def api_payment_delete(request, pk):
         return JsonResponse({"success": True, "message": f"Payment {num} removed successfully!"})
     except VendorPayment.DoesNotExist:
         return JsonResponse({"success": False, "error": "Payment record not found"}, status=404)
+
+
+# -----------------------------------------------------------------------------
+# VENDOR MASTER CRUD APIS (TOP-LEVEL MODULE)
+# -----------------------------------------------------------------------------
+
+VENDOR_VETTING_STATUSES = ("Vetted", "Pending", "Failed", "Suspended")
+
+
+def serialize_vendor_master(v: ProcurementVendor) -> dict:
+    """Serialize ProcurementVendor model instance for Vendor Master."""
+    created_at_val = ""
+    if getattr(v, "created_at", None):
+        created_at_val = v.created_at.isoformat() if hasattr(v.created_at, "isoformat") else str(v.created_at)
+    return {
+        "id": v.id,
+        "vendor_code": v.vendor_code,
+        "name": v.name,
+        "contact_person": v.contact_person,
+        "email": v.email,
+        "phone": v.phone,
+        "tax_id": v.tax_id,
+        "category": v.category,
+        "address": v.address,
+        "vetting_status": v.vetting_status,
+        "is_approved": v.is_approved,
+        "rating": float(v.rating or 4.5),
+        "created_at": created_at_val,
+    }
+
+
+def _parse_vendor_rating(raw_val, default=Decimal("4.5")):
+    if raw_val in (None, ""):
+        return default, None
+    try:
+        val = Decimal(str(raw_val))
+    except (InvalidOperation, ValueError):
+        return None, "Rating must be a valid number between 1.0 and 5.0."
+    if val < Decimal("1.0") or val > Decimal("5.0"):
+        return None, "Rating must be between 1.0 and 5.0."
+    return val.quantize(Decimal("0.1")), None
+
+
+@csrf_exempt
+@require_api_auth
+def api_vendor_master_list_create(request):
+    """
+    GET  /api/vendor-master/ -> List vendors with optional search (?q=) and category (?category=) filter
+    POST /api/vendor-master/ -> Register new vendor with auto-allocated vendor_code
+    """
+    if request.method == "GET":
+        q = request.GET.get("q", "").strip()
+        category = request.GET.get("category", "").strip()
+        status_filter = request.GET.get("status", "").strip()
+
+        qs = ProcurementVendor.objects.all().order_by("-id")
+        if q:
+            qs = qs.filter(
+                Q(vendor_code__icontains=q)
+                | Q(name__icontains=q)
+                | Q(contact_person__icontains=q)
+                | Q(email__icontains=q)
+                | Q(phone__icontains=q)
+                | Q(tax_id__icontains=q)
+                | Q(category__icontains=q)
+            )
+        if category:
+            qs = qs.filter(category=category)
+        if status_filter:
+            qs = qs.filter(vetting_status=status_filter)
+
+        vendor_list = list(qs)
+        all_vendors = ProcurementVendor.objects.all() if (q or category or status_filter) else vendor_list
+        total_all = len(vendor_list) if not (q or category or status_filter) else all_vendors.count()
+        vetted_count = (
+            sum(1 for v in vendor_list if v.vetting_status == "Vetted")
+            if not (q or category or status_filter)
+            else all_vendors.filter(vetting_status="Vetted").count()
+        )
+        categories = sorted(
+            {
+                c.strip()
+                for c in ProcurementVendor.objects.values_list("category", flat=True)
+                if c and c.strip()
+            }
+        )
+
+        return JsonResponse({
+            "success": True,
+            "count": len(vendor_list),
+            "total_all": total_all,
+            "vetted_count": vetted_count,
+            "categories": categories,
+            "next_vendor_code": next_sequential_code(ProcurementVendor, "vendor_code", "VEN-2026-", width=3),
+            "vendors": [serialize_vendor_master(v) for v in vendor_list],
+        })
+
+    elif request.method == "POST":
+        try:
+            data = json.loads(request.body.decode("utf-8")) if request.body else request.POST
+        except Exception:
+            return HttpResponseBadRequest(JsonResponse({"success": False, "error": "Invalid JSON body."}))
+
+        explicit_code = str(data.get("vendor_code", "")).strip()
+        name = str(data.get("name") or data.get("vendor_name") or "").strip()
+        contact_person = str(data.get("contact_person", "")).strip()
+        email = str(data.get("email") or data.get("official_email") or "").strip().lower()
+        phone = str(data.get("phone", "")).strip()
+        tax_id = str(data.get("tax_id", "")).strip()
+        category = str(data.get("category") or data.get("primary_category") or "Hardware & Compute").strip()
+        address = str(data.get("address") or data.get("business_address") or "").strip()
+        vetting_status = str(data.get("vetting_status") or "Vetted").strip()
+
+        errors = {}
+        if not name:
+            errors["name"] = "Vendor Name is required."
+        if not email:
+            errors["email"] = "Official Email is required."
+        if explicit_code and ProcurementVendor.objects.filter(vendor_code__iexact=explicit_code).exists():
+            errors["vendor_code"] = f"Vendor Code '{explicit_code}' already exists."
+        if vetting_status not in VENDOR_VETTING_STATUSES:
+            errors["vetting_status"] = f"Invalid vetting status '{vetting_status}'."
+
+        rating_val, rating_err = _parse_vendor_rating(data.get("rating"))
+        if rating_err:
+            errors["rating"] = rating_err
+
+        if errors:
+            return JsonResponse({"success": False, "errors": errors}, status=400)
+
+        auto_allocate = not explicit_code
+        v = None
+        for attempt in range(10 if auto_allocate else 1):
+            code = explicit_code or next_sequential_code(ProcurementVendor, "vendor_code", "VEN-2026-", width=3)
+            try:
+                with transaction.atomic():
+                    v = ProcurementVendor.objects.create(
+                        vendor_code=code,
+                        name=name,
+                        contact_person=contact_person,
+                        email=email,
+                        phone=phone,
+                        tax_id=tax_id,
+                        category=category or "Hardware & Compute",
+                        address=address,
+                        vetting_status=vetting_status,
+                        is_approved=vetting_status == "Vetted",
+                        rating=rating_val,
+                    )
+                break
+            except IntegrityError:
+                if not auto_allocate or attempt >= 9:
+                    return JsonResponse(
+                        {"success": False, "error": f"Vendor code '{code}' already exists."},
+                        status=400,
+                    )
+
+        if not v:
+            return JsonResponse({"success": False, "error": "Could not allocate unique vendor code."}, status=500)
+
+        return JsonResponse({
+            "success": True,
+            "message": f"Vendor {v.vendor_code} ({v.name}) added successfully.",
+            "vendor": serialize_vendor_master(v),
+            "next_vendor_code": next_sequential_code(ProcurementVendor, "vendor_code", "VEN-2026-", width=3),
+        }, status=201)
+
+    return HttpResponseNotAllowed(["GET", "POST"])
+
+
+@csrf_exempt
+@require_api_auth
+def api_vendor_master_detail_update_delete(request, pk):
+    """
+    GET    /api/vendor-master/<pk>/ -> Retrieve single vendor
+    PUT    /api/vendor-master/<pk>/ -> Update vendor record
+    PATCH  /api/vendor-master/<pk>/ -> Update vendor record
+    DELETE /api/vendor-master/<pk>/ -> Delete vendor record if unused
+    """
+    try:
+        v = ProcurementVendor.objects.get(pk=pk)
+    except ProcurementVendor.DoesNotExist:
+        return JsonResponse({"success": False, "error": "Vendor not found."}, status=404)
+
+    if request.method == "GET":
+        return JsonResponse({"success": True, "vendor": serialize_vendor_master(v)})
+
+    elif request.method in ("PUT", "PATCH"):
+        try:
+            data = json.loads(request.body.decode("utf-8")) if request.body else request.POST
+        except Exception:
+            return HttpResponseBadRequest(JsonResponse({"success": False, "error": "Invalid JSON body."}))
+
+        vendor_code = str(data.get("vendor_code", v.vendor_code)).strip()
+        name = str(data.get("name", v.name)).strip()
+        contact_person = str(data.get("contact_person", v.contact_person)).strip()
+        email = str(data.get("email", v.email)).strip().lower()
+        phone = str(data.get("phone", v.phone)).strip()
+        tax_id = str(data.get("tax_id", v.tax_id)).strip()
+        category = str(data.get("category", v.category)).strip()
+        address = str(data.get("address", v.address)).strip()
+        vetting_status = str(data.get("vetting_status", v.vetting_status)).strip()
+
+        errors = {}
+        if not vendor_code:
+            errors["vendor_code"] = "Vendor Code is required."
+        elif ProcurementVendor.objects.filter(vendor_code__iexact=vendor_code).exclude(pk=v.pk).exists():
+            errors["vendor_code"] = f"Vendor Code '{vendor_code}' is taken by another vendor."
+
+        if not name:
+            errors["name"] = "Vendor Name is required."
+        if not email:
+            errors["email"] = "Official Email is required."
+        if vetting_status not in VENDOR_VETTING_STATUSES:
+            errors["vetting_status"] = f"Invalid vetting status '{vetting_status}'."
+
+        rating_val, rating_err = _parse_vendor_rating(data.get("rating", v.rating), default=v.rating)
+        if rating_err:
+            errors["rating"] = rating_err
+
+        if errors:
+            return JsonResponse({"success": False, "errors": errors}, status=400)
+
+        v.vendor_code = vendor_code
+        v.name = name
+        v.contact_person = contact_person
+        v.email = email
+        v.phone = phone
+        v.tax_id = tax_id
+        v.category = category or "Hardware & Compute"
+        v.address = address
+        v.vetting_status = vetting_status
+        v.is_approved = vetting_status == "Vetted"
+        v.rating = rating_val
+        v.save()
+
+        return JsonResponse({
+            "success": True,
+            "message": f"Vendor {v.vendor_code} ({v.name}) updated successfully.",
+            "vendor": serialize_vendor_master(v),
+            "next_vendor_code": next_sequential_code(ProcurementVendor, "vendor_code", "VEN-2026-", width=3),
+        })
+
+    elif request.method == "DELETE":
+        if (
+            v.procurement_pos.exists()
+            or v.quotations.exists()
+            or v.rfq_invitations.exists()
+            or v.awarded_requisitions.exists()
+        ):
+            return JsonResponse({
+                "success": False,
+                "error": f"Cannot delete vendor {v.vendor_code} ({v.name}) because it is linked to active RFQs, quotations, or purchase orders.",
+            }, status=400)
+        code = v.vendor_code
+        vname = v.name
+        v.delete()
+        return JsonResponse({
+            "success": True,
+            "message": f"Vendor {code} ({vname}) deleted successfully.",
+            "next_vendor_code": next_sequential_code(ProcurementVendor, "vendor_code", "VEN-2026-", width=3),
+        })
+
+    return HttpResponseNotAllowed(["GET", "PUT", "PATCH", "DELETE"])
+
 
 

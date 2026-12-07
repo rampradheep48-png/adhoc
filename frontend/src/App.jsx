@@ -5,6 +5,7 @@ import LoginScreen from "./components/LoginScreen";
 import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import EmployeesView from "./components/EmployeesView";
+import VendorMasterView from "./components/VendorMasterView";
 import DashboardView from "./components/DashboardView";
 import PurchaseView from "./components/PurchaseView";
 import AccountingView from "./components/AccountingView";
@@ -13,6 +14,7 @@ import ProcurementView, { PROCUREMENT_TABS } from "./components/ProcurementView"
 const HASH_MAP = {
   dashboard: "dashboard",
   employees: "employees",
+  vendors: "vendor-master",
   po: "purchase-orders",
   accounting: "accounting",
   procurement: "procurement",
@@ -97,6 +99,8 @@ export default function App() {
         switchView("accounting", user);
       } else if (hash === "#employees") {
         switchView("employees", user);
+      } else if (hash === "#vendor-master") {
+        switchView("vendors", user);
       } else if (hash === "#purchase-orders" && rCode === "ADMIN_LITE") {
         switchView("po", user);
       } else {
@@ -194,6 +198,7 @@ export default function App() {
   const pageTitle = (() => {
     if (currentView === "dashboard") return "Dashboard & Reports";
     if (currentView === "employees") return "Employee Master Screen";
+    if (currentView === "vendors") return "Vendor Master Screen";
     if (currentView === "accounting") return "Accounting — 3-Way Reconciliation & Company Payments";
     if (currentView === "procurement") return "Enterprise Procurement Management — 14-Stage Workflow";
     if (currentView === "po") {
@@ -245,6 +250,12 @@ export default function App() {
 
           <EmployeesView
             active={currentView === "employees"}
+            refreshTrigger={refreshTrigger}
+            showToast={showToast}
+          />
+
+          <VendorMasterView
+            active={currentView === "vendors"}
             refreshTrigger={refreshTrigger}
             showToast={showToast}
           />
