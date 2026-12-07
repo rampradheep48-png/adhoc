@@ -118,7 +118,7 @@ export default function Sidebar({ currentView, onSwitchView, currentUser, onLogo
           title={
             isAdminLite
               ? "Access Restricted: Requires Procurement Role or Admin (Admin Lite is restricted to Purchase module)"
-              : "Enterprise Procurement Management (14-Stage Workflow)"
+              : "Enterprise Procurement Management"
           }
           onClick={handleProcurementClick}
         >

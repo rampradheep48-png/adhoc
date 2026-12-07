@@ -148,7 +148,6 @@ export default function ProcurementView({
             }}
           >
             <span>Enterprise Procurement Management</span>
-            <span className="proc-badge proc-badge-blue">14-Stage Connected Lifecycle</span>
           </h2>
           <p style={{ fontSize: 13, color: "var(--text-sub)", marginTop: 4 }}>
             PR &rarr; HOD &rarr; Team Assign &rarr; RFQ &rarr; Tech Eval &rarr; Commercial Eval &rarr; CS &rarr;
