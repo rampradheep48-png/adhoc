@@ -53,6 +53,13 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
   const canHodReview = ["HOD", "ADMIN"].includes(role);
   const canAssignTeam = ["HOD", "PROCUREMENT_HEAD", "ADMIN"].includes(role);
 
+  const [activeSection, setActiveSection] = useState(() => (canCreate ? "po-form" : "po-list"));
+  useEffect(() => {
+    if (!canCreate && activeSection === "po-form") {
+      setActiveSection("po-list");
+    }
+  }, [canCreate, activeSection]);
+
   // Purchase Order Form State
   const [showOrderForm, setShowOrderForm] = useState(true);
   const [vendorSelect, setVendorSelect] = useState("");
@@ -420,7 +427,68 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
         </div>
       </div>
 
-      {canCreate && (
+      <div className="purchase-subnav-container" style={{ marginBottom: 18 }}>
+        <div className="purchase-subnav-buttons">
+          {canCreate && (
+            <button
+              type="button"
+              className={`btn-purchase-sub ${activeSection === "po-form" ? "active" : ""}`}
+              id="btnPoSecForm"
+              onClick={() => setActiveSection("po-form")}
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <line x1="9" y1="15" x2="15" y2="15" />
+              </svg>
+              <span>Purchase Order</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`btn-purchase-sub ${activeSection === "po-list" ? "active" : ""}`}
+            id="btnPoSecList"
+            onClick={() => setActiveSection("po-list")}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <line x1="3" y1="6" x2="3.01" y2="6" />
+              <line x1="3" y1="12" x2="3.01" y2="12" />
+              <line x1="3" y1="18" x2="3.01" y2="18" />
+            </svg>
+            <span>List of Purchase Orders ({pos.length})</span>
+          </button>
+          <button
+            type="button"
+            className={`btn-purchase-sub ${activeSection === "ordered-products" ? "active" : ""}`}
+            id="btnPoSecProducts"
+            onClick={() => setActiveSection("ordered-products")}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="21 8 21 21 3 21 3 8" />
+              <rect x="1" y="3" width="22" height="5" />
+            </svg>
+            <span>Ordered Product List</span>
+          </button>
+          <button
+            type="button"
+            className={`btn-purchase-sub ${activeSection === "hod-approved" ? "active" : ""}`}
+            id="btnPoSecHodApproved"
+            onClick={() => setActiveSection("hod-approved")}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M9 11l3 3L22 4" />
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+            </svg>
+            <span>HOD Approved PRs ({ready.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {activeSection === "po-form" && canCreate && (
         <section className="form-card" style={{ marginBottom: 18 }}>
           <div className="form-card-header">
             <div className="form-card-title">
@@ -744,6 +812,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
         </section>
       )}
 
+      {activeSection === "po-list" && (
       <div className="proc-section-card">
         <div
           style={{
@@ -891,7 +960,9 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
           </table>
         </div>
       </div>
+      )}
 
+      {activeSection === "ordered-products" && (
       <div className="proc-section-card">
         <div
           style={{
@@ -1009,7 +1080,9 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
           );
         })()}
       </div>
+      )}
 
+      {activeSection === "hod-approved" && (
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>
           Final HOD Approved PRs — Ready for Purchase Order Creation
@@ -1071,6 +1144,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
           </table>
         </div>
       </div>
+      )}
 
       <ProcModal
         open={Boolean(assignModalPo)}
