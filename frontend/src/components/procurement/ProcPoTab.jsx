@@ -489,28 +489,28 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
       </div>
 
       {activeSection === "po-form" && canCreate && (
-        <section className="form-card" style={{ marginBottom: 18 }}>
-          <div className="form-card-header">
-            <div className="form-card-title">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="12" y1="18" x2="12" y2="12" />
-                <line x1="9" y1="15" x2="15" y2="15" />
-              </svg>
-              <span>Purchase Order Form</span>
+        <form onSubmit={submitDirectOrder}>
+          <section className="form-card" style={{ marginBottom: 18 }}>
+            <div className="form-card-header">
+              <div className="form-card-title">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="12" y1="18" x2="12" y2="12" />
+                  <line x1="9" y1="15" x2="15" y2="15" />
+                </svg>
+                <span>Purchase Order Form</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowOrderForm((v) => !v)}
+              >
+                {showOrderForm ? "Collapse Details" : "+ Expand Details"}
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowOrderForm((v) => !v)}
-            >
-              {showOrderForm ? "Collapse Form" : "+ New Purchase Order"}
-            </button>
-          </div>
 
-          {showOrderForm && (
-            <form onSubmit={submitDirectOrder}>
+            {showOrderForm && (
               <div className="form-grid-po">
                 <div className="form-group">
                   <label className="form-label">Supplier *</label>
@@ -597,22 +597,34 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                     onChange={(e) => setPaymentTerms(e.target.value)}
                   />
                 </div>
-              </div>
 
-              <div style={{ marginTop: 14 }}>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: 8,
-                  }}
-                >
-                  <strong style={{ fontSize: 13.5 }}>Product Line Items</strong>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={addItemRow}>
-                    + Add Product Item
-                  </button>
+                <div className="form-group">
+                  <label className="form-label">Order Notes / Remarks</label>
+                  <input
+                    type="text"
+                    className="input-control"
+                    placeholder="Delivery instructions or specifications"
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                  />
                 </div>
+              </div>
+            )}
+          </section>
+
+          <section className="form-card" style={{ marginBottom: 18 }}>
+            <div className="form-card-header">
+              <div className="form-card-title">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polyline points="21 8 21 21 3 21 3 8" />
+                  <rect x="1" y="3" width="22" height="5" />
+                </svg>
+                <span>Product Line Items</span>
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addItemRow}>
+                + Add Product Item
+              </button>
+            </div>
 
                 <div className="table-responsive">
                   <table className="data-table">
@@ -712,9 +724,7 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                     </tbody>
                   </table>
                 </div>
-              </div>
-
-              <div className="form-grid-po" style={{ marginTop: 12 }}>
+              <div className="form-grid-po" style={{ marginTop: 14 }}>
                 <div className="form-group">
                   <label className="form-label">GST / Tax Rate (%)</label>
                   <input
@@ -759,16 +769,6 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                     onChange={(e) => setAdditionalCharges(e.target.value)}
                   />
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Order Notes / Remarks</label>
-                  <input
-                    type="text"
-                    className="input-control"
-                    placeholder="Delivery instructions or specifications"
-                    value={orderNotes}
-                    onChange={(e) => setOrderNotes(e.target.value)}
-                  />
-                </div>
               </div>
 
               <div
@@ -807,9 +807,8 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                   </button>
                 </div>
               </div>
-            </form>
-          )}
-        </section>
+          </section>
+        </form>
       )}
 
       {activeSection === "po-list" && (
