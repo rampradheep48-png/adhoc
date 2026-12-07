@@ -9,7 +9,6 @@ import ProcCommEvalTab from "./procurement/ProcCommEvalTab";
 import ProcCsTab from "./procurement/ProcCsTab";
 import ProcApprovalTab from "./procurement/ProcApprovalTab";
 import ProcFinalHodTab from "./procurement/ProcFinalHodTab";
-import ProcPoTab from "./procurement/ProcPoTab";
 import ProcGrnStockTab from "./procurement/ProcGrnStockTab";
 import ProcInvoicesTab from "./procurement/ProcInvoicesTab";
 import ProcVendorsTab from "./procurement/ProcVendorsTab";
@@ -17,7 +16,7 @@ import ProcAuditTab from "./procurement/ProcAuditTab";
 import ProcUsersTab from "./procurement/ProcUsersTab";
 
 export const PROCUREMENT_TABS = [
-  { id: "requisitions", label: "Purchase Request", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT"] },
+  { id: "requisitions", label: "Purchase Request", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT", "STORE_USER"] },
   { id: "hod", label: "HOD Approval", roles: ["ADMIN", "HOD"] },
   { id: "head", label: "Procurement Team & Assign", roles: ["ADMIN", "PROCUREMENT_HEAD"] },
   { id: "rfq", label: "RFQ & Quotations", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"] },
@@ -26,7 +25,6 @@ export const PROCUREMENT_TABS = [
   { id: "cs", label: "Comparative Statement", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"] },
   { id: "procapproval", label: "Procurement Approval", roles: ["ADMIN", "PROCUREMENT_HEAD"] },
   { id: "finalhod", label: "Final HOD Approval", roles: ["ADMIN", "HOD"] },
-  { id: "po", label: "Purchase Order", roles: ["ADMIN", "REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "STORE_USER"] },
   { id: "grn", label: "Goods Received", roles: ["ADMIN", "STORE_USER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ACCOUNTANT"] },
   { id: "invoices", label: "Supplier Invoice Entry", roles: ["ADMIN", "ACCOUNTANT", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
   { id: "vendors", label: "Vendors", roles: ["ADMIN", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
@@ -261,14 +259,6 @@ export default function ProcurementView({
         )}
         {activeTab === "finalhod" && (
           <ProcFinalHodTab reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />
-        )}
-        {activeTab === "po" && (
-          <ProcPoTab
-            role={role}
-            reloadNonce={reloadNonce}
-            onReloadAll={reloadAll}
-            showToast={showToast}
-          />
         )}
         {activeTab === "grn" && (
           <ProcGrnStockTab

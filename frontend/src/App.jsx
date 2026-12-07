@@ -178,6 +178,7 @@ export default function App() {
       hod_pr: "hod",
       proc_approval: "procapproval",
       final_hod: "finalhod",
+      po: "requisitions",
     };
     const scr = alias[n.target_screen] || n.target_screen;
     try {
