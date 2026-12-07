@@ -34,7 +34,7 @@ def run_tests():
         pr_init.rfqs.all().delete()
 
     # 1. Test Login as HOD
-    login_res = c.post("/api/auth/login/", {"username": "hod", "password": "hod123"}, content_type="application/json")
+    login_res = c.post("/api/auth/login/", {"username": "hod", "password": "adhoc_owner _hod@123"}, content_type="application/json")
     assert login_res.status_code == 200, f"HOD Login failed: {login_res.content}"
     data = login_res.json()
     assert data["user"]["role"] == "hod", f"Unexpected role: {data['user']}"
@@ -60,7 +60,7 @@ def run_tests():
 
     # 4. Login as Procurement Head
     c.post("/api/auth/logout/")
-    login_head = c.post("/api/auth/login/", {"username": "prochead", "password": "prochead123"}, content_type="application/json")
+    login_head = c.post("/api/auth/login/", {"username": "prochead", "password": "adhoc_owner _pro_head@123"}, content_type="application/json")
     assert login_head.status_code == 200, f"Head Login failed: {login_head.content}"
     print("4. Procurement Head Login OK:", login_head.json()["user"]["name"])
 
@@ -95,7 +95,7 @@ def run_tests():
 
     # 8. Login as Procurement Officer
     c.post("/api/auth/logout/")
-    login_officer = c.post("/api/auth/login/", {"username": "procofficer", "password": "procofficer123"}, content_type="application/json")
+    login_officer = c.post("/api/auth/login/", {"username": "procofficer", "password": "adhoc_owner _pro_officer@123"}, content_type="application/json")
     assert login_officer.status_code == 200
     print("8. Procurement Officer Login OK:", login_officer.json()["user"]["name"])
 
@@ -162,7 +162,7 @@ def run_tests():
 
     # 14. Technical Evaluation (Requester evaluates vendor quotations)
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "requester", "password": "requester123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "requester", "password": "adhoc_owner _req@123"}, content_type="application/json")
     tech_res = c.post(f"/api/procurement/requisitions/{pr1.id}/technical-eval/", {
         "evaluations": [
             {
@@ -184,7 +184,7 @@ def run_tests():
 
     # 15. Commercial Evaluation (Accountant evaluates commercial terms & landed cost)
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "accountant", "password": "accountant123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "accountant", "password": "adhoc_owner _accountant@123"}, content_type="application/json")
     comm_res = c.post(f"/api/procurement/requisitions/{pr1.id}/commercial-eval/", {
         "evaluations": [
             {
@@ -199,7 +199,7 @@ def run_tests():
 
     # 16. Procurement Officer prepares and submits Comparative Statement (CS)
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "procofficer", "password": "procofficer123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "procofficer", "password": "adhoc_owner _pro_officer@123"}, content_type="application/json")
     select_res = c.post(f"/api/procurement/rfqs/{rfq_id}/submit-selection/", {
         "winning_vendor_id": v1.id,
         "selection_justification": "Tata Elxsi offered the lowest price with full 3-year on-site SLA and 10-day lead time.",
@@ -210,7 +210,7 @@ def run_tests():
 
     # 17. Procurement Head Reviews & Approves Comparative Statement
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "prochead", "password": "prochead123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "prochead", "password": "adhoc_owner _pro_head@123"}, content_type="application/json")
     cs = pr1.comparative_statement
     cs_head_res = c.post(f"/api/procurement/comparative-statements/{cs.id}/procurement-decide/", {
         "decision": "Approve",
@@ -221,7 +221,7 @@ def run_tests():
 
     # 18. Final HOD Vendor Approval (Gate 2 - Required before PO creation!)
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "hod", "password": "hod123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "hod", "password": "adhoc_owner _hod@123"}, content_type="application/json")
     cs_hod_res = c.post(f"/api/procurement/comparative-statements/{cs.id}/final-hod-decide/", {
         "decision": "Approve",
         "remarks": "Final vendor sign-off granted. Excellent landed cost and warranty coverage.",
@@ -233,7 +233,7 @@ def run_tests():
 
     # 19. Procurement Officer Creates & Issues Purchase Order
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "procofficer", "password": "procofficer123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "procofficer", "password": "adhoc_owner _pro_officer@123"}, content_type="application/json")
     po_res = c.post(f"/api/procurement/requisitions/{pr1.id}/create-po/", {
         "issue_immediately": True,
         "payment_terms": "Net 30 Days",
@@ -245,7 +245,7 @@ def run_tests():
 
     # 20. Store User records Goods Receipt & Automatic Stock Update
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "store", "password": "store123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "store", "password": "adhoc_owner _store@123"}, content_type="application/json")
     grn_res = c.post("/api/procurement/goods-receipts/", {
         "po_id": po_id,
         "challan_number": "CHAL-TEL-9988",
@@ -270,7 +270,7 @@ def run_tests():
 
     # 21. Supplier Invoice Entry & Three-Way Matching
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "accountant", "password": "accountant123"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "accountant", "password": "adhoc_owner _accountant@123"}, content_type="application/json")
     inv_res = c.post("/api/procurement/invoices/", {
         "po_id": po_id,
         "grn_id": grn_id,
@@ -295,7 +295,7 @@ def run_tests():
 
     # 22. Verify Admin Lite Lockout (Security Guard)
     c.post("/api/auth/logout/")
-    c.post("/api/auth/login/", {"username": "employee", "password": "employee1"}, content_type="application/json")
+    c.post("/api/auth/login/", {"username": "employee", "password": "adhoc_owner_Admin_lite@123"}, content_type="application/json")
     lite_res = c.get("/api/procurement/hod/pending/")
     assert lite_res.status_code == 403, f"Expected 403 for Admin Lite, got {lite_res.status_code}"
     lite_dash = c.get("/api/procurement/dashboard/")

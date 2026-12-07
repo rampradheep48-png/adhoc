@@ -32,14 +32,25 @@ def preview_next_employee_id():
     return f"EMP-{next_number}"
 
 
+def _ensure_sequence_row(default_value):
+    try:
+        with transaction.atomic():
+            EmployeeIdSequence.objects.get_or_create(
+                sequence_name="employee",
+                defaults={"last_value": default_value},
+            )
+    except Exception:
+        # Row was already created concurrently; caller will lock and read it.
+        pass
+
+
 def allocate_next_employee_id():
     highest = _highest_existing_employee_number()
     try:
+        _ensure_sequence_row(highest)
         with transaction.atomic():
-            sequence, _ = EmployeeIdSequence.objects.select_for_update().get_or_create(
-                sequence_name="employee",
-                defaults={"last_value": highest},
-            )
+            sequence = EmployeeIdSequence.objects.select_for_update().get(sequence_name="employee")
+            highest = max(highest, _highest_existing_employee_number())
             next_number = max(sequence.last_value, highest) + 1
             sequence.last_value = next_number
             sequence.save(update_fields=["last_value"])
@@ -54,11 +65,9 @@ def sync_employee_id_sequence(emp_id):
         return
     num = int(match.group(1))
     try:
+        _ensure_sequence_row(1000)
         with transaction.atomic():
-            sequence, _ = EmployeeIdSequence.objects.select_for_update().get_or_create(
-                sequence_name="employee",
-                defaults={"last_value": 1000},
-            )
+            sequence = EmployeeIdSequence.objects.select_for_update().get(sequence_name="employee")
             if num > sequence.last_value:
                 sequence.last_value = num
                 sequence.save(update_fields=["last_value"])

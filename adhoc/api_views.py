@@ -328,24 +328,34 @@ def api_employees_list_create(request):
         if errors:
             return JsonResponse({"success": False, "errors": errors}, status=400)
 
-        try:
-            with transaction.atomic():
-                if not emp_id:
-                    emp_id = allocate_next_employee_id()
-                else:
-                    sync_employee_id_sequence(emp_id)
-                emp = Employee.objects.create(
-                    emp_id=emp_id,
-                    name=name,
-                    email=email,
-                    department=department,
-                    designation=designation,
-                )
-        except IntegrityError:
-            return JsonResponse(
-                {"success": False, "error": f"Employee ID '{emp_id}' or email '{email}' already exists."},
-                status=400,
-            )
+        auto_allocate = not emp_id
+        emp = None
+        for attempt in range(5 if auto_allocate else 1):
+            try:
+                with transaction.atomic():
+                    if auto_allocate:
+                        emp_id = allocate_next_employee_id()
+                    else:
+                        sync_employee_id_sequence(emp_id)
+                    emp = Employee.objects.create(
+                        emp_id=emp_id,
+                        name=name,
+                        email=email,
+                        department=department,
+                        designation=designation,
+                    )
+                break
+            except IntegrityError:
+                if Employee.objects.filter(email__iexact=email).exists():
+                    return JsonResponse(
+                        {"success": False, "error": f"Email '{email}' is already registered."},
+                        status=400,
+                    )
+                if not auto_allocate or attempt >= 4:
+                    return JsonResponse(
+                        {"success": False, "error": f"Employee ID '{emp_id}' or email '{email}' already exists."},
+                        status=400,
+                    )
 
         return JsonResponse({
             "success": True,
@@ -1184,7 +1194,7 @@ def api_goods_receipts_list_create(request):
 
         explicit_grn = (data.get("grn_number") or "").strip()
 
-        po_id = data.get("po_id")
+        po_id = data.get("po_id") or data.get("purchase_order_id")
         po_obj = None
         if po_id:
             try:
@@ -1194,7 +1204,7 @@ def api_goods_receipts_list_create(request):
 
         vendor_name = (data.get("vendor_name") or (po_obj.vendor_name if po_obj else "")).strip()
         if not vendor_name:
-            return JsonResponse({"success": False, "error": "Vendor / Supplier name is required."}, status=400)
+            return JsonResponse({"success": False, "error": "Supplier name is required."}, status=400)
 
         received_date = data.get("received_date") or datetime.date.today().isoformat()
         try:
@@ -1327,7 +1337,7 @@ def api_supplier_invoices_list_create(request):
 
         explicit_inv_num = (data.get("invoice_number") or "").strip()
 
-        po_id = data.get("po_id")
+        po_id = data.get("po_id") or data.get("purchase_order_id")
         po_obj = None
         if po_id:
             try:
@@ -1805,7 +1815,7 @@ def api_payments_list_create(request):
         except Exception as e:
             return JsonResponse({"success": False, "error": f"Invalid JSON: {str(e)}"}, status=400)
 
-        po_id = data.get("po_id")
+        po_id = data.get("po_id") or data.get("purchase_order_id")
         if not po_id:
             return JsonResponse({"success": False, "error": "Purchase Order ID is required"}, status=400)
 
@@ -1814,20 +1824,15 @@ def api_payments_list_create(request):
         except (ValueError, TypeError):
             return JsonResponse({"success": False, "error": "Invalid Purchase Order ID"}, status=400)
 
-        po = get_object_or_404(PurchaseOrder, pk=po_id_int)
+        if not PurchaseOrder.objects.filter(pk=po_id_int).exists():
+            return JsonResponse({"success": False, "error": "Purchase Order not found"}, status=404)
+
         try:
             amt_paid = float(data.get("amount_paid") or 0.0)
         except (ValueError, TypeError):
             return JsonResponse({"success": False, "error": "Invalid payment amount"}, status=400)
         if amt_paid <= 0:
             return JsonResponse({"success": False, "error": "Payment amount must be greater than 0"}, status=400)
-
-        inv_obj = None
-        inv_id = data.get("supplier_invoice_id")
-        if inv_id:
-            inv_obj = SupplierInvoice.objects.filter(pk=inv_id).first()
-        elif po.invoices.exists():
-            inv_obj = po.invoices.first()
 
         p_date = str(data.get("payment_date") or datetime.date.today().isoformat())[:10]
         try:
@@ -1841,6 +1846,28 @@ def api_payments_list_create(request):
             pay_num = next_sequential_code(VendorPayment, "payment_number", "PAY-2026-", width=3)
             try:
                 with transaction.atomic():
+                    po = PurchaseOrder.objects.select_for_update().get(pk=po_id_int)
+                    invs = list(po.invoices.all())
+                    ordered_amt = float(po.total_amount or 0)
+                    billed_amt = sum(float(i.total_payable) for i in invs) if invs else ordered_amt
+                    already_paid = sum(float(p.amount_paid) for p in po.payments.all())
+                    remaining_due = max(0.0, billed_amt - already_paid)
+                    if billed_amt > 0 and amt_paid > remaining_due + 0.01:
+                        return JsonResponse(
+                            {
+                                "success": False,
+                                "error": f"Payment amount ({amt_paid:.2f}) exceeds remaining balance due ({remaining_due:.2f}).",
+                            },
+                            status=400,
+                        )
+
+                    inv_obj = None
+                    inv_id = data.get("supplier_invoice_id")
+                    if inv_id:
+                        inv_obj = SupplierInvoice.objects.filter(pk=inv_id).first()
+                    elif invs:
+                        inv_obj = invs[0]
+
                     payment = VendorPayment.objects.create(
                         payment_number=pay_num,
                         purchase_order=po,
@@ -1870,7 +1897,7 @@ def api_payments_list_create(request):
 
         return JsonResponse({
             "success": True,
-            "message": f"Payment {payment.payment_number} (${payment.amount_paid}) recorded successfully!",
+            "message": f"Payment {payment.payment_number} (₹{payment.amount_paid}) recorded successfully!",
             "payment": serialize_vendor_payment(payment),
         }, status=201)
 

@@ -20,7 +20,7 @@ def run_tests():
     print("PASS: Anonymous user correctly rejected with 401.")
 
     print("\n--- 2. Testing Admin Lite (employee) Login & Restrictions ---")
-    login_res = c.post("/api/auth/login/", data=json.dumps({"username": "employee", "password": "employee1"}), content_type="application/json")
+    login_res = c.post("/api/auth/login/", data=json.dumps({"username": "employee", "password": "adhoc_owner_Admin_lite@123"}), content_type="application/json")
     print(f"Login Status: {login_res.status_code}")
     login_data = login_res.json()
     print(f"User Role: {login_data['user']['role']}")
@@ -43,7 +43,7 @@ def run_tests():
 
     print("\n--- 3. Testing Full Admin (admin) Login & Access ---")
     c.post("/api/auth/logout/")
-    admin_login = c.post("/api/auth/login/", data=json.dumps({"username": "admin", "password": "admin123"}), content_type="application/json")
+    admin_login = c.post("/api/auth/login/", data=json.dumps({"username": "admin", "password": "adhoc_owner_Admin@123"}), content_type="application/json")
     print(f"Admin Login Status: {admin_login.status_code}")
     admin_user_data = admin_login.json()
     print(f"User Role: {admin_user_data['user']['role']}")
@@ -60,7 +60,7 @@ def run_tests():
     fc_res = c.get("/api/procurement/flowchart-data/?req_id=REQ-2026-001")
     assert fc_res.status_code == 200, f"Expected 200, got {fc_res.status_code}"
     fc_data = fc_res.json()
-    assert len(fc_data["steps"]) == 13, f"Expected 13 steps, got {len(fc_data['steps'])}"
+    assert len(fc_data["steps"]) == 14, f"Expected 14 steps, got {len(fc_data['steps'])}"
     print(f"Flowchart Steps count: {len(fc_data['steps'])} steps verified.")
     print(f"Requisition REQ-2026-001 state: {fc_data['requisition']['status']}")
 
