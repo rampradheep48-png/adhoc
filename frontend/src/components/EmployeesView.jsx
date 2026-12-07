@@ -239,7 +239,7 @@ export default function EmployeesView({ active, refreshTrigger, showToast }) {
           <div className="form-grid-5">
             <div className="form-group">
               <label className="form-label" htmlFor="fEmpId">
-                <span>{editingId ? "Employee ID" : "Employee ID (Auto)"}</span>
+                <span>Employee ID</span>
               </label>
               <input
                 type="text"
