@@ -287,15 +287,17 @@ def api_employees_list_create(request):
         if dept:
             qs = qs.filter(department=dept)
 
+        emp_list = list(qs)
+        total_all = len(emp_list) if (not q and not dept) else Employee.objects.count()
         departments = [c[0] for c in DEPARTMENT_CHOICES]
 
         return JsonResponse({
             "success": True,
-            "count": qs.count(),
-            "total_all": Employee.objects.count(),
+            "count": len(emp_list),
+            "total_all": total_all,
             "next_emp_id": preview_next_employee_id(),
             "departments": departments,
-            "employees": [serialize_employee(e) for e in qs],
+            "employees": [serialize_employee(e) for e in emp_list],
         })
 
     elif request.method == "POST":
