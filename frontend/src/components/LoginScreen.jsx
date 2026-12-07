@@ -18,16 +18,28 @@ export default function LoginScreen({ visible, onLoginSuccess, showToast }) {
         credentials: "include",
         body: JSON.stringify({ username: username.trim(), password }),
       });
-      const data = await res.json();
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (parseErr) {
+        // non-JSON response (e.g. 500/502 from server)
+      }
       if (res.ok && data.success) {
         showToast(`Welcome back, ${data.user.name}!`, "success");
         onLoginSuccess(data.user);
+      } else if (!res.ok && res.status >= 500) {
+        showToast(data.error || `Backend server error (${res.status}).`, "error");
       } else {
         showToast(data.error || "Login failed. Check credentials.", "error");
       }
     } catch (err) {
       console.error("Login error:", err);
-      showToast("Cannot connect to backend server on port 8000.", "error");
+      showToast(
+        API_BASE
+          ? `Cannot connect to backend server (${API_BASE}).`
+          : "Network error reaching backend API.",
+        "error"
+      );
     } finally {
       setSubmitting(false);
     }
