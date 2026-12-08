@@ -20,15 +20,15 @@ import ProcAuditTab from "./procurement/ProcAuditTab";
 import ProcUsersTab from "./procurement/ProcUsersTab";
 
 export const PROCUREMENT_TABS = [
-  { id: "step1", label: "1. Purchase Requisition", roles: ["ADMIN", "REQUESTER", "HOD", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER", "ACCOUNTANT", "STORE_USER"] },
+  { id: "step1", label: "1. Purchase Requisition", roles: ["ADMIN", "REQUESTER"] },
   { id: "step2", label: "2. Review & Approval", roles: ["ADMIN", "HOD", "PROCUREMENT_HEAD"] },
-  { id: "step3", label: "3. Supplier Selection", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "REQUESTER", "ACCOUNTANT", "HOD"] },
-  { id: "step4", label: "4. Purchase Order", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "REQUESTER"] },
-  { id: "step5", label: "5. Order Fulfillment", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "STORE_USER", "REQUESTER"] },
-  { id: "step6", label: "6. Goods Receipt", roles: ["ADMIN", "STORE_USER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ACCOUNTANT"] },
-  { id: "step7", label: "7. Invoice & 3-Way Match", roles: ["ADMIN", "ACCOUNTANT", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
-  { id: "step8", label: "8. Payment Processing", roles: ["ADMIN", "ACCOUNTANT", "PROCUREMENT_HEAD", "HOD"] },
-  { id: "step9", label: "9. Record Keeping & Audit", roles: ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "PROCUREMENT_OFFICER", "REQUESTER"] },
+  { id: "step3", label: "3. Supplier Selection", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "REQUESTER", "ACCOUNTANT"] },
+  { id: "step4", label: "4. Purchase Order", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"] },
+  { id: "step5", label: "5. Order Fulfillment", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "STORE_USER"] },
+  { id: "step6", label: "6. Goods Receipt", roles: ["ADMIN", "STORE_USER"] },
+  { id: "step7", label: "7. Invoice & 3-Way Match", roles: ["ADMIN", "ACCOUNTANT", "FINANCE"] },
+  { id: "step8", label: "8. Payment Processing", roles: ["ADMIN", "ACCOUNTANT", "FINANCE"] },
+  { id: "step9", label: "9. Record Keeping & Audit", roles: ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "PROCUREMENT_OFFICER"] },
 ];
 
 const LEGACY_TAB_MAP = {
@@ -60,14 +60,14 @@ const STEP2_SUBTABS = [
 
 const STEP3_SUBTABS = [
   { id: "rfq", label: "Solicitation (RFQ/RFP/RFB)", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"] },
-  { id: "techeval", label: "Technical Evaluation", roles: ["ADMIN", "REQUESTER", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
-  { id: "commeval", label: "Commercial Evaluation", roles: ["ADMIN", "ACCOUNTANT", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
-  { id: "cs", label: "Comparative Statement", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"] },
+  { id: "techeval", label: "Technical Evaluation", roles: ["ADMIN", "REQUESTER"] },
+  { id: "commeval", label: "Commercial Evaluation", roles: ["ADMIN", "ACCOUNTANT"] },
+  { id: "cs", label: "Comparative Statement", roles: ["ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"] },
   { id: "vendors", label: "Approved Vendors", roles: ["ADMIN", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"] },
 ];
 
 const STEP9_SUBTABS = [
-  { id: "report", label: "5-Part Status File & KPIs", roles: ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "PROCUREMENT_OFFICER", "REQUESTER"] },
+  { id: "report", label: "5-Part Status File & KPIs", roles: ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "PROCUREMENT_OFFICER"] },
   { id: "audit", label: "Audit Trail & Transitions", roles: ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"] },
   { id: "users", label: "Users & Roles", roles: ["ADMIN"] },
 ];
@@ -182,6 +182,8 @@ export default function ProcurementView({
     step7: k.pending_invoices || 0,
   };
 
+  const showFinancialKpis = ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "FINANCE"].includes(role);
+
   return (
     <main className="main-content screen-view active" id="viewProcurement" style={{ display: "block" }}>
       <div
@@ -189,7 +191,7 @@ export default function ProcurementView({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          marginBottom: 18,
+          marginBottom: 14,
           flexWrap: "wrap",
           gap: 12,
         }}
@@ -209,8 +211,7 @@ export default function ProcurementView({
             <span>Enterprise Procurement Management</span>
           </h2>
           <p style={{ fontSize: 13, color: "var(--text-sub)", marginTop: 4 }}>
-            1. PR &rarr; 2. Review &amp; Approval &rarr; 3. Supplier Selection &rarr; 4. PO &rarr; 5. Fulfillment &rarr;
-            6. GRN &amp; Inspection &rarr; 7. Invoice &amp; 3-Way Match &rarr; 8. Payment &rarr; 9. Audit
+            Signed in as <strong>{currentUser?.name || currentUser?.username || "User"}</strong> ({role}) &middot; Showing {visibleTabs.length} authorized workflow step(s)
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -234,6 +235,7 @@ export default function ProcurementView({
         </div>
       </div>
 
+        {showFinancialKpis && (
         <div className="stats-grid" style={{ marginBottom: 16 }}>
           <div className="stat-card">
             <div className="stat-icon" style={{ background: "#eff6ff", color: "#2563eb", fontWeight: 800 }}>REQ</div>
@@ -272,6 +274,7 @@ export default function ProcurementView({
             </div>
           </div>
         </div>
+        )}
 
       <div className="proc-tabs-header">
         <div className="proc-nav-tabs" id="procNavTabsList">

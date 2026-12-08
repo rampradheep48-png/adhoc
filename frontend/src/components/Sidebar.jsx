@@ -4,6 +4,11 @@ import { ROLE_LABELS, getRoleCode } from "../utils/api";
 export default function Sidebar({ currentView, onSwitchView, currentUser, onLogout, showToast }) {
   const roleCode = getRoleCode(currentUser);
   const isAdminLite = roleCode === "ADMIN_LITE";
+  const isAdmin = roleCode === "ADMIN";
+  const canDashboard = ["ADMIN", "ADMIN_LITE", "HOD", "PROCUREMENT_HEAD", "ACCOUNTANT", "FINANCE"].includes(roleCode);
+  const canEmployees = ["ADMIN", "ADMIN_LITE"].includes(roleCode);
+  const canVendors = ["ADMIN", "ADMIN_LITE", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"].includes(roleCode);
+  const canAccounting = ["ADMIN", "ADMIN_LITE", "ACCOUNTANT", "FINANCE"].includes(roleCode);
   const roleLabel = currentUser ? ROLE_LABELS[roleCode] || roleCode : "Authorized Access";
   const usernameText = currentUser ? `@${currentUser.username}` : "employee";
   const avatarLetter = currentUser ? (currentUser.username || "E")[0].toUpperCase() : "E";
@@ -33,52 +38,58 @@ export default function Sidebar({ currentView, onSwitchView, currentUser, onLogo
       <nav className="sidebar-nav">
         <div className="nav-section-label">Main Modules</div>
 
-        <button
-          type="button"
-          className={`nav-link-btn ${currentView === "dashboard" ? "active" : ""}`}
-          id="navDashboardBtn"
-          onClick={() => onSwitchView("dashboard")}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="3" width="7" height="9" />
-            <rect x="14" y="3" width="7" height="5" />
-            <rect x="14" y="12" width="7" height="9" />
-            <rect x="3" y="16" width="7" height="5" />
-          </svg>
-          <span>Dashboard &amp; Reports</span>
-        </button>
+        {canDashboard && (
+          <button
+            type="button"
+            className={`nav-link-btn ${currentView === "dashboard" ? "active" : ""}`}
+            id="navDashboardBtn"
+            onClick={() => onSwitchView("dashboard")}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="7" height="9" />
+              <rect x="14" y="3" width="7" height="5" />
+              <rect x="14" y="12" width="7" height="9" />
+              <rect x="3" y="16" width="7" height="5" />
+            </svg>
+            <span>Dashboard &amp; Reports</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          className={`nav-link-btn ${currentView === "employees" ? "active" : ""}`}
-          id="navEmployeesBtn"
-          onClick={() => onSwitchView("employees")}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-            <circle cx="9" cy="7" r="4" />
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-          </svg>
-          <span>Employee Master</span>
-        </button>
+        {canEmployees && (
+          <button
+            type="button"
+            className={`nav-link-btn ${currentView === "employees" ? "active" : ""}`}
+            id="navEmployeesBtn"
+            onClick={() => onSwitchView("employees")}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+            <span>Employee Master</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          className={`nav-link-btn ${currentView === "vendors" ? "active" : ""}`}
-          id="navVendorMasterBtn"
-          onClick={() => onSwitchView("vendors")}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M3 21h18" />
-            <path d="M5 21V7l8-4v18" />
-            <path d="M19 21V11l-6-4" />
-            <path d="M9 9h.01" />
-            <path d="M9 13h.01" />
-            <path d="M9 17h.01" />
-          </svg>
-          <span>Vendor Master</span>
-        </button>
+        {canVendors && (
+          <button
+            type="button"
+            className={`nav-link-btn ${currentView === "vendors" ? "active" : ""}`}
+            id="navVendorMasterBtn"
+            onClick={() => onSwitchView("vendors")}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 21h18" />
+              <path d="M5 21V7l8-4v18" />
+              <path d="M19 21V11l-6-4" />
+              <path d="M9 9h.01" />
+              <path d="M9 13h.01" />
+              <path d="M9 17h.01" />
+            </svg>
+            <span>Vendor Master</span>
+          </button>
+        )}
 
         {isAdminLite && (
           <button
@@ -96,39 +107,39 @@ export default function Sidebar({ currentView, onSwitchView, currentUser, onLogo
           </button>
         )}
 
-        <button
-          type="button"
-          className={`nav-link-btn ${currentView === "accounting" ? "active" : ""}`}
-          id="navAccountingBtn"
-          onClick={() => onSwitchView("accounting")}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-            <line x1="9" y1="7" x2="15" y2="7" />
-            <line x1="9" y1="11" x2="15" y2="11" />
-          </svg>
-          <span>Accounting</span>
-        </button>
+        {canAccounting && (
+          <button
+            type="button"
+            className={`nav-link-btn ${currentView === "accounting" ? "active" : ""}`}
+            id="navAccountingBtn"
+            onClick={() => onSwitchView("accounting")}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              <line x1="9" y1="7" x2="15" y2="7" />
+              <line x1="9" y1="11" x2="15" y2="11" />
+            </svg>
+            <span>Accounting</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          className={`nav-link-btn ${currentView === "procurement" ? "active" : ""} ${isAdminLite ? "locked" : ""}`}
-          id="navProcurementBtn"
-          title={
-            isAdminLite
-              ? "Access Restricted: Requires Procurement Role or Admin (Admin Lite is restricted to Purchase module)"
-              : "Enterprise Procurement Management"
-          }
-          onClick={handleProcurementClick}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <polygon points="12 2 2 7 12 12 22 7 12 2" />
-            <polyline points="2 17 12 22 22 17" />
-            <polyline points="2 12 12 17 22 12" />
-          </svg>
-          <span>Procurement</span>
-        </button>
+        {!isAdminLite && (
+          <button
+            type="button"
+            className={`nav-link-btn ${currentView === "procurement" ? "active" : ""}`}
+            id="navProcurementBtn"
+            title={isAdmin ? "Full Enterprise Procurement Access" : "Role-Scoped Procurement Workspace"}
+            onClick={handleProcurementClick}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 17 12 22 22 17" />
+              <polyline points="2 12 12 17 22 12" />
+            </svg>
+            <span>Procurement</span>
+          </button>
+        )}
       </nav>
 
       <div className="sidebar-footer">

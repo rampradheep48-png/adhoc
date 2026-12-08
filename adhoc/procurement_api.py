@@ -181,12 +181,21 @@ def _get_req_by_pk_or_code(pk_or_code):
 def _check_officer_isolation(request, req):
     """Ensures a Procurement Officer can ONLY access requisitions assigned to them."""
     role = get_user_role(request.user)
-    if role == "PROCUREMENT_OFFICER" and req.assigned_officer_id != request.user.id:
+    if (role == "PROCUREMENT_OFFICER" and req.assigned_officer_id != request.user.id):
         return JsonResponse({
             "success": False,
             "error": f"Access denied. Requisition {req.requisition_id} is not assigned to your officer account.",
             "code": "FORBIDDEN",
         }, status=403)
+    if role == "REQUESTER":
+        full_name = (request.user.get_full_name() or "").strip().lower()
+        req_name = (req.requester_name or "").strip().lower()
+        if req.requester_user_id and req.requester_user_id != request.user.id and (not full_name or full_name != req_name):
+            return JsonResponse({
+                "success": False,
+                "error": f"Access denied. Requisition {req.requisition_id} belongs to another requester.",
+                "code": "FORBIDDEN",
+            }, status=403)
     return None
 
 
@@ -2726,9 +2735,9 @@ def api_proc_pos_list(request):
         })
 
     elif request.method == "POST":
-        if role not in ("ADMIN", "REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"):
+        if role not in ("ADMIN", "REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"):
             return JsonResponse(
-                {"success": False, "error": "You do not have permission to submit Purchase Orders."},
+                {"success": False, "error": "Only Requesters, Procurement Team, or Admins can submit Purchase Orders."},
                 status=403,
             )
 
@@ -3702,6 +3711,8 @@ def api_admin_users(request):
             ],
         })
     elif request.method == "POST":
+        if get_user_role(request.user) not in ("ADMIN", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"):
+            return JsonResponse({"success": False, "error": "Only Procurement Team or Admins can register suppliers."}, status=403)
         body = _parse_json_body(request)
         username = (body.get("username") or "").strip()
         password = body.get("password") or "pass1234"
@@ -3771,6 +3782,8 @@ def api_procurement_vendors(request):
         qs = ProcurementVendor.objects.all().order_by("name")
         return JsonResponse({"success": True, "count": qs.count(), "vendors": [serialize_vendor(v) for v in qs]})
     elif request.method == "POST":
+        if get_user_role(request.user) not in ("ADMIN", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"):
+            return JsonResponse({"success": False, "error": "Only Procurement Team or Admins can register suppliers."}, status=403)
         body = _parse_json_body(request)
         name = (body.get("name") or body.get("vendor_name") or "").strip()
         if not name:
@@ -3807,7 +3820,7 @@ def api_procurement_vendors(request):
 
 
 @csrf_exempt
-@procurement_access_required
+@role_required("ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "PROCUREMENT_OFFICER")
 def api_procurement_audit_logs(request):
     role = get_user_role(request.user)
     req_id = request.GET.get("req_id")

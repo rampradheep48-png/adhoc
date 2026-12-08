@@ -494,7 +494,7 @@ export default function ProcRequisitionsTab({
   }
 
   const canReviseRole = ["ADMIN", "REQUESTER"].includes(role);
-  const canUseDirectForm = ["ADMIN", "REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"].includes(role);
+  const canUseDirectForm = ["ADMIN", "REQUESTER"].includes(role);
 
   return (
     <>

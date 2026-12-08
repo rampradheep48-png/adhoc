@@ -79,6 +79,24 @@ export default function App() {
         window.location.hash = HASH_MAP[fallback] || "employees";
         return;
       }
+      if (target === "employees" && !["ADMIN", "ADMIN_LITE"].includes(rCode)) {
+        showToast("Access Denied: Employee Master is restricted to Administrators.", "error");
+        setCurrentView("procurement");
+        window.location.hash = "procurement";
+        return;
+      }
+      if (target === "accounting" && !["ADMIN", "ADMIN_LITE", "ACCOUNTANT", "FINANCE"].includes(rCode)) {
+        showToast("Access Denied: Accounting is restricted to Accountants and Administrators.", "error");
+        setCurrentView("procurement");
+        window.location.hash = "procurement";
+        return;
+      }
+      if (target === "vendors" && !["ADMIN", "ADMIN_LITE", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"].includes(rCode)) {
+        showToast("Access Denied: Vendor Master is restricted to Procurement & Admin roles.", "error");
+        setCurrentView("procurement");
+        window.location.hash = "procurement";
+        return;
+      }
       setCurrentView(target);
       if (HASH_MAP[target]) {
         window.location.hash = HASH_MAP[target];
@@ -95,14 +113,16 @@ export default function App() {
       const hash = window.location.hash;
       if ((hash === "#procurement" || hash === "#purchase-order") && rCode !== "ADMIN_LITE") {
         switchView("procurement", user);
-      } else if (hash === "#accounting") {
+      } else if (hash === "#accounting" && ["ADMIN", "ADMIN_LITE", "ACCOUNTANT", "FINANCE"].includes(rCode)) {
         switchView("accounting", user);
-      } else if (hash === "#employees") {
+      } else if (hash === "#employees" && ["ADMIN", "ADMIN_LITE"].includes(rCode)) {
         switchView("employees", user);
-      } else if (hash === "#vendor-master") {
+      } else if (hash === "#vendor-master" && ["ADMIN", "ADMIN_LITE", "PROCUREMENT_HEAD", "PROCUREMENT_OFFICER"].includes(rCode)) {
         switchView("vendors", user);
       } else if (hash === "#purchase-orders" && rCode === "ADMIN_LITE") {
         switchView("po", user);
+      } else if (!["ADMIN", "ADMIN_LITE"].includes(rCode)) {
+        switchView("procurement", user);
       } else {
         switchView("dashboard", user);
       }
