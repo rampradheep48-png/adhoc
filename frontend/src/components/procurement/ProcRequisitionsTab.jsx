@@ -28,6 +28,7 @@ export function PrFormModal({ open, existingReq, currentUser, onClose, onSaved, 
   const [reqDate, setReqDate] = useState(today);
   const [delDate, setDelDate] = useState(future);
   const [urgency, setUrgency] = useState("Standard");
+  const [isEmergency, setIsEmergency] = useState(false);
   const [just, setJust] = useState("");
   const [specs, setSpecs] = useState("");
   const [items, setItems] = useState([{ ...EMPTY_PR_ITEM }]);
@@ -42,6 +43,7 @@ export function PrFormModal({ open, existingReq, currentUser, onClose, onSaved, 
       setReqDate(existingReq.requisition_date || today);
       setDelDate(existingReq.required_delivery_date || future);
       setUrgency(existingReq.urgency || "Standard");
+      setIsEmergency(Boolean(existingReq.is_emergency));
       setJust(existingReq.business_justification || "");
       setSpecs(existingReq.specification_notes || "");
       setItems(
@@ -57,6 +59,7 @@ export function PrFormModal({ open, existingReq, currentUser, onClose, onSaved, 
       setReqDate(today);
       setDelDate(future);
       setUrgency("Standard");
+      setIsEmergency(false);
       setJust("");
       setSpecs("");
       setItems([{ ...EMPTY_PR_ITEM }]);
@@ -81,6 +84,7 @@ export function PrFormModal({ open, existingReq, currentUser, onClose, onSaved, 
       requisition_date: reqDate,
       required_delivery_date: delDate,
       urgency,
+      is_emergency: isEmergency,
       business_justification: just.trim(),
       specification_notes: specs.trim(),
       save_as_draft: asDraft,
@@ -193,6 +197,16 @@ export function PrFormModal({ open, existingReq, currentUser, onClose, onSaved, 
                 <option key={p}>{p}</option>
               ))}
             </select>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignItems: "center" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+            <input type="checkbox" checked={isEmergency} onChange={(e) => setIsEmergency(e.target.checked)} />
+            <span><strong>Emergency Purchase</strong> (expedited policy — post-facto audit logged)</span>
+          </label>
+          <div style={{ fontSize: 12, padding: "6px 10px", borderRadius: 6, background: grandTotal > 100000 ? "#fffbeb" : "#f0fdf4", color: grandTotal > 100000 ? "#92400e" : "#166534", border: "1px solid var(--border-color)" }}>
+            <strong>Threshold Info:</strong> {grandTotal > 100000 ? "Est. > ₹1,00,000 (Escalates to Procurement Head)" : "Within Dept HOD Approval Limit"}
           </div>
         </div>
 
@@ -438,6 +452,7 @@ export function PrDetailModal({ req, onClose }) {
 
 export default function ProcRequisitionsTab({
   role,
+  stepMode = "step1",
   reloadNonce,
   onReloadAll,
   showToast,
@@ -445,6 +460,7 @@ export default function ProcRequisitionsTab({
   return (
     <ProcPoTab
       role={role}
+      stepMode={stepMode}
       reloadNonce={reloadNonce}
       onReloadAll={onReloadAll}
       showToast={showToast}

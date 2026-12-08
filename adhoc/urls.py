@@ -65,6 +65,8 @@ urlpatterns = [
     path("api/procurement/dashboard/", procurement_api.api_procurement_dashboard, name="api_procurement_dashboard"),
     path("api/procurement/reports/", procurement_api.api_procurement_reports, name="api_procurement_reports"),
     path("api/procurement/flowchart-data/", procurement_api.api_procurement_flowchart_data, name="api_procurement_flowchart_data"),
+    path("api/procurement/workflow-overview/", procurement_api.api_workflow_overview, name="api_workflow_overview"),
+    path("api/procurement/requisitions/<str:pk>/workflow-status/", procurement_api.api_requisition_workflow_status, name="api_requisition_workflow_status"),
 
     # Notifications & User Role Management
     path("api/procurement/notifications/", procurement_api.api_notifications, name="api_notifications"),
@@ -133,6 +135,8 @@ urlpatterns = [
     path("api/procurement/purchase-orders/", procurement_api.api_proc_pos_list, name="api_proc_pos_list"),
     path("api/procurement/requisitions/<str:pk>/create-po/", procurement_api.api_create_proc_po, name="api_create_proc_po"),
     path("api/procurement/purchase-orders/<int:pk>/issue/", procurement_api.api_issue_proc_po, name="api_issue_proc_po"),
+    path("api/procurement/purchase-orders/<int:pk>/confirm-supplier/", procurement_api.api_confirm_proc_po_supplier, name="api_confirm_proc_po_supplier"),
+    path("api/procurement/purchase-orders/<int:pk>/fulfillment/", procurement_api.api_proc_po_fulfillment, name="api_proc_po_fulfillment"),
     path("api/procurement/purchase-orders/<int:pk>/pdf/", procurement_api.api_proc_po_pdf, name="api_proc_po_pdf"),
 
     # Module 11: Goods Receipt (GR) & Stock Management
@@ -143,11 +147,13 @@ urlpatterns = [
     # Module 12: Supplier Invoice Entry & Three-Way Matching
     path("api/procurement/invoices/", procurement_api.api_proc_invoices_list_create, name="api_proc_invoices_list_create"),
     path("api/procurement/invoices/<int:pk>/match/", procurement_api.api_proc_invoice_match, name="api_proc_invoice_match"),
+    path("api/procurement/invoices/<int:pk>/correct-rematch/", procurement_api.api_proc_invoice_correct_rematch, name="api_proc_invoice_correct_rematch"),
     path("api/procurement/invoices/<int:pk>/investigate/", procurement_api.api_proc_invoice_investigate, name="api_proc_invoice_investigate"),
     path("api/procurement/invoices/<int:pk>/file/", procurement_api.api_proc_invoice_file, name="api_proc_invoice_file"),
 
     # Vendors, Assets, Licences & Audit Logs
     path("api/procurement/vendors/", procurement_api.api_procurement_vendors, name="api_procurement_vendors"),
+    path("api/procurement/vendors/<int:pk>/bank-details/", procurement_api.api_vendor_bank_update, name="api_vendor_bank_update"),
     path("api/procurement/assets/", procurement_api.api_procurement_assets, name="api_procurement_assets"),
     path("api/procurement/licences/", procurement_api.api_procurement_licences, name="api_procurement_licences"),
     path("api/procurement/audit-logs/", procurement_api.api_procurement_audit_logs, name="api_procurement_audit_logs"),

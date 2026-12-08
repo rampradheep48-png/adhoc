@@ -498,7 +498,25 @@ class VendorPayment(models.Model):
         PurchaseOrder,
         on_delete=models.CASCADE,
         related_name="payments",
+        null=True,
+        blank=True,
         verbose_name="Purchase Order",
+    )
+    procurement_po = models.ForeignKey(
+        "ProcurementPO",
+        on_delete=models.CASCADE,
+        related_name="proc_payments",
+        null=True,
+        blank=True,
+        verbose_name="Procurement Purchase Order",
+    )
+    procurement_invoice = models.ForeignKey(
+        "ProcurementInvoice",
+        on_delete=models.SET_NULL,
+        related_name="proc_payments",
+        null=True,
+        blank=True,
+        verbose_name="Procurement Invoice",
     )
     supplier_invoice = models.ForeignKey(
         SupplierInvoice,
@@ -569,6 +587,8 @@ class ProcurementVendor(models.Model):
         verbose_name="Vetting Status"
     )
     rating = models.DecimalField(max_digits=3, decimal_places=1, default=4.5, verbose_name="Historical Rating (1-5)")
+    bank_account_last4 = models.CharField(max_length=12, blank=True, default="", verbose_name="Bank Account Last 4")
+    bank_details_verified = models.BooleanField(default=True, verbose_name="Banking Details Verified")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -667,6 +687,7 @@ class PurchaseRequisition(models.Model):
     current_step = models.PositiveSmallIntegerField(default=1, verbose_name="Current Step (1-14)")
     status = models.CharField(max_length=50, choices=REQUISITION_STATUS_CHOICES, default="Draft", verbose_name="Workflow Status")
     urgency = models.CharField(max_length=20, choices=[("Low", "Low"), ("Standard", "Standard"), ("High", "High"), ("Urgent", "Urgent"), ("Critical", "Critical")], default="Standard")
+    is_emergency = models.BooleanField(default=False, verbose_name="Emergency Purchase")
     selected_vendor = models.ForeignKey(ProcurementVendor, on_delete=models.SET_NULL, null=True, blank=True, related_name="awarded_requisitions")
     assigned_officer = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_requisitions")
     assignment_status = models.CharField(max_length=30, default="Unassigned", choices=[("Unassigned", "Unassigned"), ("Assigned", "Assigned"), ("Reassigned", "Reassigned"), ("Completed", "Completed")])
@@ -740,6 +761,17 @@ class DepartmentApproval(models.Model):
 class RFQ(models.Model):
     requisition = models.ForeignKey(PurchaseRequisition, on_delete=models.CASCADE, related_name="rfqs")
     rfq_number = models.CharField(max_length=30, unique=True, verbose_name="RFQ Number")
+    solicitation_type = models.CharField(
+        max_length=20,
+        choices=[
+            ("RFQ", "Request for Quotation (RFQ)"),
+            ("RFP", "Request for Proposal (RFP)"),
+            ("RFB", "Request for Bid (RFB)"),
+            ("DIRECT", "Direct Approved Vendor"),
+        ],
+        default="RFQ",
+        verbose_name="Solicitation Method",
+    )
     title = models.CharField(max_length=200, verbose_name="RFQ Title")
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="created_rfqs")
     specifications = models.TextField(verbose_name="Item Specifications & SOW")
@@ -1039,6 +1071,7 @@ class ProcurementPO(models.Model):
         ("Issued", "Issued & Sent to Vendor"),
         ("Partially Fulfilled", "Partially Fulfilled"),
         ("Fulfilled", "Fulfilled"),
+        ("Completed", "Completed & Paid"),
         ("Cancelled", "Cancelled"),
     ]
     requisition = models.OneToOneField(PurchaseRequisition, on_delete=models.CASCADE, related_name="procurement_po")
@@ -1064,6 +1097,14 @@ class ProcurementPO(models.Model):
     billing_address = models.TextField(default="Adhoc Enterprise Corp Accounts Payable, Tech Park, Bengaluru 560066")
     terms_and_conditions = models.TextField(blank=True, default="1. Quote PO number on all delivery challans and invoices.\n2. Goods subject to quality inspection upon receipt.\n3. Payment processed only after 3-way matching.")
     notes = models.TextField(blank=True)
+    supplier_confirmed = models.BooleanField(default=False)
+    supplier_confirmed_at = models.DateTimeField(null=True, blank=True)
+    supplier_confirmation_ref = models.CharField(max_length=120, blank=True, default="")
+    supplier_confirmation_notes = models.TextField(blank=True, default="")
+    amendment_notes = models.TextField(blank=True, default="")
+    shipment_status = models.CharField(max_length=40, default="Awaiting Shipment")
+    dispatch_tracking = models.CharField(max_length=140, blank=True, default="")
+    fulfilled_at = models.DateTimeField(null=True, blank=True)
     issued_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -42,10 +42,19 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef(null);
 
-  // Investigate Modal
+  // Investigate & Correct/Re-Match Modals
   const [investigateId, setInvestigateId] = useState(null);
   const [invNotes, setInvNotes] = useState("");
   const [invResolve, setInvResolve] = useState(false);
+
+  const [corrInv, setCorrInv] = useState(null);
+  const [corrQty, setCorrQty] = useState("");
+  const [corrBasic, setCorrBasic] = useState("");
+  const [corrDisc, setCorrDisc] = useState("");
+  const [corrGst, setCorrGst] = useState("");
+  const [corrAddl, setCorrAddl] = useState("");
+  const [corrTotal, setCorrTotal] = useState("");
+  const [corrReason, setCorrReason] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -55,7 +64,12 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
         if (!cancelled) {
           setData(res);
           const list = res.invoices || [];
-          setInvNum((prev) => prev || `SINV-2026-${String(list.length + 1 + 100).padStart(4, "0")}`);
+          setInvNum(
+            (prev) =>
+              prev ||
+              res.next_invoice_number ||
+              `SINV-2026-${String(list.length + 1 + 100).padStart(4, "0")}`
+          );
         }
       })
       .catch((e) => {
@@ -246,13 +260,50 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
         res.message,
         res.invoice && res.invoice.match_status === "Matched / Verified" ? "success" : "info"
       );
-      setInvNum(`SINV-2026-${String(invoices.length + 2 + 100).padStart(4, "0")}`);
+      setInvNum(
+        res.next_invoice_number || `SINV-2026-${String(invoices.length + 2 + 100).padStart(4, "0")}`
+      );
       setInvFile(null);
       onReloadAll();
     } catch (err) {
       showToast(err.message, "error");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function openCorrectInvModal(inv) {
+    setCorrInv(inv);
+    setCorrQty(String(inv.invoiced_quantity ?? 1));
+    setCorrBasic(String(inv.basic_amount ?? 0));
+    setCorrDisc(String(inv.discount_amount ?? 0));
+    setCorrGst(String(inv.gst_amount ?? 0));
+    setCorrAddl(String(inv.additional_charges ?? 0));
+    setCorrTotal(String(inv.total_invoice_amount ?? 0));
+    setCorrReason("");
+  }
+
+  async function submitCorrectRematch() {
+    if (!corrInv) return;
+    if (!corrReason.trim()) return showToast("Correction reason is mandatory.", "error");
+    try {
+      const res = await apiFetch(`/api/procurement/invoices/${corrInv.id}/correct-rematch/`, {
+        method: "POST",
+        body: JSON.stringify({
+          invoiced_quantity: parseInt(corrQty || "1", 10),
+          basic_amount: corrBasic,
+          discount_amount: corrDisc,
+          gst_amount: corrGst,
+          additional_charges: corrAddl,
+          total_invoice_amount: corrTotal,
+          correction_reason: corrReason.trim(),
+        }),
+      });
+      showToast(res.message, res.invoice?.match_status === "Matched / Verified" ? "success" : "info");
+      setCorrInv(null);
+      onReloadAll();
+    } catch (e) {
+      showToast(e.message, "error");
     }
   }
 
@@ -656,17 +707,26 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
                           </a>
                         )}
                         {inv.match_status === "Exception / On Hold" && canEnter && (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={() => {
-                              setInvestigateId(inv.id);
-                              setInvNotes("");
-                              setInvResolve(false);
-                            }}
-                          >
-                            Investigate
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => openCorrectInvModal(inv)}
+                            >
+                              Correct &amp; Re-Match
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => {
+                                setInvestigateId(inv.id);
+                                setInvNotes("");
+                                setInvResolve(false);
+                              }}
+                            >
+                              Investigate
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -683,6 +743,139 @@ export default function ProcInvoicesTab({ role, reloadNonce, onReloadAll, showTo
           </table>
         </div>
       </div>
+
+      {/* Correct & Re-Match Modal */}
+      <ProcModal
+        open={Boolean(corrInv)}
+        badge="INVOICE CORRECTION & 3-WAY RE-MATCH"
+        title={corrInv ? `Correct Invoice ${corrInv.invoice_number}` : ""}
+        subtitle={corrInv ? `PO: ${corrInv.po_number} | Supplier: ${corrInv.supplier_name}` : ""}
+        wide={false}
+        onClose={() => setCorrInv(null)}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setCorrInv(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={submitCorrectRematch}>
+              Save Correction &amp; Re-Match
+            </button>
+          </>
+        }
+      >
+        <div className="form-grid-po">
+          <div className="form-group">
+            <label className="form-label">Invoiced Qty *</label>
+            <input
+              type="number"
+              min="1"
+              className="input-control"
+              value={corrQty}
+              onChange={(e) => setCorrQty(e.target.value)}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Basic Amount (&#8377;)</label>
+            <input
+              type="number"
+              step="0.01"
+              className="input-control"
+              value={corrBasic}
+              onChange={(e) => {
+                setCorrBasic(e.target.value);
+                const t = Math.max(
+                  0,
+                  (parseFloat(e.target.value) || 0) -
+                    (parseFloat(corrDisc) || 0) +
+                    (parseFloat(corrGst) || 0) +
+                    (parseFloat(corrAddl) || 0)
+                );
+                setCorrTotal(t.toFixed(2));
+              }}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Discount (&#8377;)</label>
+            <input
+              type="number"
+              step="0.01"
+              className="input-control"
+              value={corrDisc}
+              onChange={(e) => {
+                setCorrDisc(e.target.value);
+                const t = Math.max(
+                  0,
+                  (parseFloat(corrBasic) || 0) -
+                    (parseFloat(e.target.value) || 0) +
+                    (parseFloat(corrGst) || 0) +
+                    (parseFloat(corrAddl) || 0)
+                );
+                setCorrTotal(t.toFixed(2));
+              }}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">GST Amount (&#8377;)</label>
+            <input
+              type="number"
+              step="0.01"
+              className="input-control"
+              value={corrGst}
+              onChange={(e) => {
+                setCorrGst(e.target.value);
+                const t = Math.max(
+                  0,
+                  (parseFloat(corrBasic) || 0) -
+                    (parseFloat(corrDisc) || 0) +
+                    (parseFloat(e.target.value) || 0) +
+                    (parseFloat(corrAddl) || 0)
+                );
+                setCorrTotal(t.toFixed(2));
+              }}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Additional Charges (&#8377;)</label>
+            <input
+              type="number"
+              step="0.01"
+              className="input-control"
+              value={corrAddl}
+              onChange={(e) => {
+                setCorrAddl(e.target.value);
+                const t = Math.max(
+                  0,
+                  (parseFloat(corrBasic) || 0) -
+                    (parseFloat(corrDisc) || 0) +
+                    (parseFloat(corrGst) || 0) +
+                    (parseFloat(e.target.value) || 0)
+                );
+                setCorrTotal(t.toFixed(2));
+              }}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Total Invoice Amount (&#8377;)</label>
+            <input
+              type="number"
+              step="0.01"
+              className="input-control"
+              value={corrTotal}
+              onChange={(e) => setCorrTotal(e.target.value)}
+            />
+          </div>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <label className="form-label">Mandatory Correction Reason *</label>
+          <textarea
+            className="input-control"
+            rows={2}
+            placeholder="Explain corrected billing figures or supplier credit note..."
+            value={corrReason}
+            onChange={(e) => setCorrReason(e.target.value)}
+          />
+        </div>
+      </ProcModal>
 
       {/* Investigate Modal */}
       <ProcModal

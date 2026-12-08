@@ -129,7 +129,11 @@ export default function AccountingView({ active, refreshTrigger, showToast }) {
       return;
     }
     if (amount <= 0) {
-      showToast("Payment amount must be greater than $0.00.", "error");
+      showToast("Payment amount must be greater than ₹0.00.", "error");
+      return;
+    }
+    if (selectedPo && selectedPo.can_pay === false) {
+      showToast(selectedPo.payment_block_reason || "Payment blocked pending 3-Way Match verification.", "error");
       return;
     }
     const payload = {
@@ -428,11 +432,33 @@ export default function AccountingView({ active, refreshTrigger, showToast }) {
             </div>
           </div>
 
+          {selectedPo && selectedPo.can_pay === false && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: "10px 14px",
+                background: "#fef2f2",
+                border: "1px solid #fecaca",
+                color: "#991b1b",
+                borderRadius: 8,
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              {selectedPo.payment_block_reason || "Payment blocked until Supplier Invoice passes 3-Way Match."}
+            </div>
+          )}
+
           <div className="form-actions-row" style={{ marginTop: 16 }}>
             <button type="button" className="btn btn-secondary" id="btnClearPayForm" onClick={resetPaymentForm}>
               Reset Form
             </button>
-            <button type="submit" className="btn btn-primary" id="btnSubmitPayment" disabled={submitting}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              id="btnSubmitPayment"
+              disabled={submitting || (selectedPo && selectedPo.can_pay === false)}
+            >
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
@@ -603,6 +629,16 @@ export default function AccountingView({ active, refreshTrigger, showToast }) {
                         </div>
                       ) : (
                         <div style={{ fontSize: 12, color: "var(--text-muted)" }}>PO Direct Billed</div>
+                      )}
+                      {record.source === "procurement" && (
+                        <div style={{ marginTop: 4 }}>
+                          <span
+                            className={`badge ${record.can_pay ? "badge-approved" : "badge-pending"}`}
+                            style={{ fontSize: 11, fontWeight: 600 }}
+                          >
+                            {record.match_status}
+                          </span>
+                        </div>
                       )}
                       {record.has_invoice_doc && (
                         <div style={{ marginTop: 4 }}>

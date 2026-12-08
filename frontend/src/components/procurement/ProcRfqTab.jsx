@@ -11,6 +11,7 @@ export default function ProcRfqTab({ role, reloadNonce, onReloadAll, onOpenViewP
 
   // Create RFQ Modal state
   const [rfqModalReq, setRfqModalReq] = useState(null);
+  const [rfqSolType, setRfqSolType] = useState("RFQ");
   const [rfqTitle, setRfqTitle] = useState("");
   const [rfqDeadline, setRfqDeadline] = useState("");
   const [rfqDelDate, setRfqDelDate] = useState("");
@@ -76,6 +77,7 @@ export default function ProcRfqTab({ role, reloadNonce, onReloadAll, onOpenViewP
       const res = await apiFetch(`/api/procurement/requisitions/${prId}/`);
       const r = res.requisition;
       const dl = new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0];
+      setRfqSolType("RFQ");
       setRfqTitle(`RFQ for ${r.title}`);
       setRfqDeadline(dl);
       setRfqDelDate(r.required_delivery_date || dl);
@@ -98,6 +100,7 @@ export default function ProcRfqTab({ role, reloadNonce, onReloadAll, onOpenViewP
         method: "POST",
         body: JSON.stringify({
           requisition_id: rfqModalReq.id,
+          solicitation_type: rfqSolType,
           title: rfqTitle.trim(),
           submission_deadline: rfqDeadline,
           required_delivery_date: rfqDelDate,
@@ -308,9 +311,26 @@ export default function ProcRfqTab({ role, reloadNonce, onReloadAll, onOpenViewP
 
         {rfqModalReq ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr 1fr 1fr", gap: 10 }}>
               <div>
-                <label className="form-label">RFQ Title *</label>
+                <label className="form-label">Solicitation Method *</label>
+                <select
+                  className="input-control"
+                  value={rfqSolType}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRfqSolType(val);
+                    setRfqTitle(`${val} for ${rfqModalReq.title}`);
+                  }}
+                >
+                  <option value="RFQ">RFQ (Quotation)</option>
+                  <option value="RFP">RFP (Proposal)</option>
+                  <option value="RFB">RFB (Sealed Bid)</option>
+                  <option value="DIRECT">Direct Approved Vendor</option>
+                </select>
+              </div>
+              <div>
+                <label className="form-label">Solicitation Title *</label>
                 <input className="input-control" value={rfqTitle} onChange={(e) => setRfqTitle(e.target.value)} />
               </div>
               <div>

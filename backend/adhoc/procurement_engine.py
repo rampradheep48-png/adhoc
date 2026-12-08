@@ -37,6 +37,8 @@ from .models import (
     LicenceRegister,
     VendorPerformance,
     ProcurementVendor,
+    ComparativeStatement,
+    VendorPayment,
     ProcurementAuditLog,
     WorkflowHistory,
     UserProfile,
@@ -360,6 +362,9 @@ def confirm_grn_and_update_stock(grn_id: int, actor_user) -> ProcurementGRN:
     grn.save()
 
     po.status = "Partially Fulfilled" if is_partial else "Fulfilled"
+    po.shipment_status = "Partially Delivered" if is_partial else "Delivered"
+    if not is_partial and not po.fulfilled_at:
+        po.fulfilled_at = timezone.now()
     po.save()
 
     old_step = req.current_step
@@ -452,6 +457,45 @@ def perform_three_way_match(invoice_id: int, actor_user) -> ProcurementInvoice:
         inv.verified_at = timezone.now()
     inv.save()
 
+    if grn:
+        im, _ = InvoiceMatching.objects.update_or_create(
+            requisition=req,
+            defaults={
+                "procurement_po": po,
+                "procurement_grn": grn,
+                "vendor_invoice_number": inv.invoice_number,
+                "invoice_date": inv.invoice_date,
+                "invoice_subtotal": inv.basic_amount,
+                "invoice_tax": inv.gst_amount,
+                "invoice_total": inv.total_invoice_amount,
+                "item_description_matches": item_ok,
+                "quantity_matches": qty_ok,
+                "unit_price_matches": price_ok,
+                "tax_matches": tax_ok,
+                "vendor_details_match": vendor_ok,
+                "decision": "Verified" if all_matched else "Mismatch",
+                "is_matched": all_matched,
+                "discrepancy_details": inv.mismatch_reasons,
+                "matched_by": actor_user,
+            },
+        )
+        if all_matched:
+            v_num = next_sequential_code(PaymentApproval, "payment_voucher_number", "PV-2026-", width=4)
+            PaymentApproval.objects.update_or_create(
+                requisition=req,
+                defaults={
+                    "invoice_matching": im,
+                    "payment_voucher_number": v_num,
+                    "payable_amount": inv.total_invoice_amount,
+                    "payment_due_date": inv.due_date,
+                    "payment_terms_verified": True,
+                    "status": "Approved",
+                    "approved_by": actor_user,
+                    "paid_date": None,
+                    "finance_notes": f"3-Way Match Verified for {inv.invoice_number} (PO {po.po_number}). Ready for Accounting payment.",
+                },
+            )
+
     old_step = req.current_step
     old_status = req.status
     if all_matched:
@@ -509,6 +553,7 @@ def execute_step_1_create_requisition(data: dict, user) -> PurchaseRequisition:
                     estimated_total_cost=total_cost,
                     specification_notes=data.get("specification_notes", ""),
                     urgency=data.get("urgency", "Standard"),
+                    is_emergency=bool(data.get("is_emergency", False)),
                     status="Draft" if data.get("save_as_draft") else "Pending HOD Approval",
                     current_step=1 if data.get("save_as_draft") else 2,
                 )
@@ -581,3 +626,342 @@ def execute_step_12_record_in_books(req: PurchaseRequisition, data: dict, user):
 
 def execute_step_13_vendor_scorecard(req: PurchaseRequisition, data: dict, user):
     return req
+
+
+NINE_STEP_FLOW_META = [
+    {"step": 1, "tab_id": "step1", "title": "Need Identification & Purchase Requisition (PR)", "owner": "Requesting Department"},
+    {"step": 2, "tab_id": "step2", "title": "Requisition Review & Approval", "owner": "Department Head / Procurement Head"},
+    {"step": 3, "tab_id": "step3", "title": "Supplier Selection", "owner": "Procurement Officer"},
+    {"step": 4, "tab_id": "step4", "title": "Purchase Order (PO) Creation", "owner": "Procurement Department"},
+    {"step": 5, "tab_id": "step5", "title": "Order Fulfillment", "owner": "Supplier & Receiving Dept"},
+    {"step": 6, "tab_id": "step6", "title": "Goods Receipt & Inspection", "owner": "Receiving / Warehouse"},
+    {"step": 7, "tab_id": "step7", "title": "Invoice Receipt & Three-Way Match", "owner": "Accounts Payable"},
+    {"step": 8, "tab_id": "step8", "title": "Payment Processing", "owner": "Accounts Payable / Finance"},
+    {"step": 9, "tab_id": "step9", "title": "Record Keeping & Audit", "owner": "Procurement & Finance"},
+]
+
+
+def build_nine_step_status(req: PurchaseRequisition) -> dict:
+    """Builds the standardized 9-step lifecycle & 5-part execution report for a requisition."""
+    po = getattr(req, "procurement_po", None)
+    rfqs = list(req.rfqs.all().order_by("-id"))
+    cs = getattr(req, "comparative_statement", None)
+    grns = list(req.procurement_grns.all().order_by("-id"))
+    invs = list(req.procurement_invoices.all().order_by("-id"))
+    payments = list(po.proc_payments.all().order_by("-id")) if po else []
+    pa = getattr(req, "payment_approval", None)
+
+    has_verified_inv = any(i.match_status in ("Matched / Verified", "Resolved") for i in invs)
+    has_exc_inv = any(i.match_status == "Exception / On Hold" for i in invs)
+    po_paid = bool(po and po.status == "Completed")
+    po_issued = bool(po and po.status in ("Issued", "Partially Fulfilled", "Fulfilled", "Completed"))
+
+    # Determine current 1..9 step + state
+    step_num = 1
+    step_state = "In Progress"
+    next_action = "Submit Purchase Requisition for Department Head review."
+    next_role = "Requester"
+    next_tab = "step1"
+
+    if req.status in ("Draft", "Revision Required", "Pending Budget Check"):
+        step_num = 1
+        step_state = "In Progress"
+        next_action = "Finalize PR details (cost center, delivery date, justification) and submit for approval."
+        next_role = "Requester"
+        next_tab = "step1"
+    elif req.status in ("Pending HOD Approval", "Pending Dept Approval", "HOD Rejected", "Dept Rejected", "Clarification Required"):
+        step_num = 2
+        if "Rejected" in req.status or "Clarification" in req.status:
+            step_state = "Blocked"
+            next_action = "Revise requisition based on reviewer comments and resubmit."
+            next_role = "Requester"
+            next_tab = "step1"
+        else:
+            step_state = "In Progress"
+            next_action = "Review budget/justification and approve PR & assign Procurement Officer."
+            next_role = "Department Head (HOD)"
+            next_tab = "step2"
+    elif req.status == "HOD Approved" or (req.hod_approval_status == "Approved" and req.assignment_status == "Unassigned"):
+        step_num = 2
+        step_state = "In Progress"
+        next_action = "Assign a Procurement Officer to lead supplier selection."
+        next_role = "Procurement Head"
+        next_tab = "step2"
+    elif not po_issued and req.status in (
+        "Officer Assigned", "RFQ In Progress", "RFQ Sent", "Quotations Received",
+        "Technical Evaluation Pending", "Technical Clarification",
+        "Commercial Evaluation Pending", "Commercial Clarification",
+        "Comparative Statement Pending", "Procurement Approval Pending", "Procurement Rejected",
+        "Final HOD Approval Pending", "Final HOD Clarification", "Final HOD Rejected",
+        "Vendor Selected", "Vendor Vetting Failed", "Vendor Vetted",
+    ):
+        step_num = 3
+        if any(k in req.status for k in ("Rejected", "Clarification", "Failed")):
+            step_state = "Blocked"
+        else:
+            step_state = "In Progress"
+        if req.status == "Officer Assigned":
+            next_action = "Create and dispatch RFQ/RFP/RFB or select approved supplier."
+            next_role = "Procurement Officer"
+            next_tab = "step3"
+        elif req.status in ("RFQ In Progress", "RFQ Sent"):
+            next_action = "Dispatch solicitation, record supplier quotes & proceed to Technical Evaluation."
+            next_role = "Procurement Officer"
+            next_tab = "step3"
+        elif "Technical" in req.status:
+            next_action = "Evaluate vendor technical specifications & compliance."
+            next_role = "Requester / Technical Evaluator"
+            next_tab = "step3"
+        elif "Commercial" in req.status:
+            next_action = "Verify pricing, taxes, freight & commercial terms."
+            next_role = "Accounts Payable / Accountant"
+            next_tab = "step3"
+        elif req.status == "Comparative Statement Pending":
+            next_action = "Prepare Comparative Statement and recommend supplier."
+            next_role = "Procurement Officer"
+            next_tab = "step3"
+        else:
+            next_action = "Approve Comparative Statement & grant Final Vendor Approval."
+            next_role = "Procurement Head / HOD"
+            next_tab = "step2"
+    elif req.status in ("Ready for PO", "Contract Signed") or (po_issued and not po.supplier_confirmed and not grns and po.shipment_status == "Awaiting Shipment"):
+        step_num = 4
+        step_state = "In Progress"
+        if not po_issued:
+            next_action = "Create formal Purchase Order and issue to selected supplier."
+        else:
+            next_action = f"Record written supplier acknowledgment for PO {po.po_number}."
+        next_role = "Procurement Officer"
+        next_tab = "step4"
+    elif req.status == "Delivery Pending" or (po_issued and not grns and po.shipment_status != "Delivered"):
+        step_num = 5
+        step_state = "In Progress"
+        next_action = f"Track supplier dispatch / fulfillment for PO {po.po_number} and record arrival in GRN."
+        next_role = "Receiving / Warehouse"
+        next_tab = "step5"
+    elif req.status in ("Partially Received", "Delivery Disputed", "Delivery Accepted") or (grns and not invs and req.status != "Goods Received"):
+        step_num = 6
+        step_state = "Blocked" if req.status == "Delivery Disputed" else "In Progress"
+        next_action = "Inspect goods receipt, confirm GRN stock update or resolve delivery hold."
+        next_role = "Receiving / Store User"
+        next_tab = "step6"
+    elif req.status in ("Goods Received", "Invoice Exception", "Invoice Query Raised") or (invs and not has_verified_inv):
+        step_num = 7
+        step_state = "Blocked" if (has_exc_inv or req.status in ("Invoice Exception", "Invoice Query Raised")) else "In Progress"
+        if has_exc_inv:
+            next_action = "Resolve 3-Way Match exception (credit note / invoice correction) and re-match."
+        else:
+            next_action = "Enter Supplier Invoice and verify 3-Way Match (PO vs GRN vs Invoice)."
+        next_role = "Accounts Payable"
+        next_tab = "step7"
+    elif (has_verified_inv or req.status in ("3-Way Match Verified", "Payment Approved")) and not po_paid and req.status not in ("Completed", "Paid", "Recorded in Books"):
+        step_num = 8
+        step_state = "In Progress"
+        next_action = f"Verify banking & payment terms and record payment for PO {po.po_number if po else ''} to close order."
+        next_role = "Accounts Payable / Finance"
+        next_tab = "step8"
+    else:
+        step_num = 9
+        step_state = "Completed"
+        next_action = "Procurement lifecycle complete; retain audit file per 7-year compliance policy."
+        next_role = "Procurement & Finance"
+        next_tab = "step9"
+
+    nine_steps = []
+    for meta in NINE_STEP_FLOW_META:
+        s = meta["step"]
+        if step_num == 9 and step_state == "Completed":
+            st = "Completed"
+        elif s < step_num:
+            st = "Completed"
+        elif s == step_num:
+            st = step_state
+        else:
+            st = "Pending"
+        nine_steps.append({**meta, "status": st})
+
+    # Part 2: Documents Created or Updated
+    documents = [
+        {"type": "Purchase Requisition (PR)", "id": req.requisition_id, "date": str(req.requisition_date or req.created_at.date()), "status": req.status}
+    ]
+    for r in rfqs:
+        documents.append({"type": f"Solicitation ({r.solicitation_type})", "id": r.rfq_number, "date": str(r.created_at.date()), "status": r.rfq_status})
+    if cs:
+        documents.append({"type": "Comparative Statement", "id": cs.cs_number, "date": str(cs.prepared_at.date()), "status": f"Head: {cs.procurement_head_status} / HOD: {cs.final_hod_status}"})
+    if po:
+        documents.append({"type": "Purchase Order (PO)", "id": po.po_number, "date": str(po.issue_date), "status": f"{po.status}{' (Ack)' if po.supplier_confirmed else ''}"})
+    for g in grns:
+        documents.append({"type": "Goods Receipt Note (GRN)", "id": g.grn_number, "date": str(g.delivered_date), "status": f"{g.inspection_status} (Acc: {g.accepted_quantity})"})
+    for iv in invs:
+        documents.append({"type": "Supplier Invoice", "id": iv.invoice_number, "date": str(iv.invoice_date), "status": iv.match_status})
+    if pa:
+        documents.append({"type": "Payment Voucher", "id": pa.payment_voucher_number, "date": str(pa.approved_at.date()) if pa.approved_at else "", "status": pa.status})
+    for p in payments:
+        documents.append({"type": "Payment Remittance", "id": p.payment_number, "date": str(p.payment_date), "status": f"Paid {format_inr(p.amount_paid)}"})
+
+    # Part 3: Approvals Obtained
+    approvals = []
+    if req.hod_decision_date:
+        approvals.append({
+            "stage": "Department Head PR Approval",
+            "approver": (req.hod_user.get_full_name() or req.hod_user.username) if req.hod_user else "Department Head",
+            "timestamp": req.hod_decision_date.strftime("%Y-%m-%d %H:%M"),
+            "decision": req.hod_approval_status,
+            "comments": req.hod_remarks,
+        })
+    if cs and cs.procurement_head_decided_at:
+        approvals.append({
+            "stage": "Procurement Head CS Approval",
+            "approver": (cs.procurement_head_user.get_full_name() or cs.procurement_head_user.username) if cs.procurement_head_user else "Procurement Head",
+            "timestamp": cs.procurement_head_decided_at.strftime("%Y-%m-%d %H:%M"),
+            "decision": cs.procurement_head_status,
+            "comments": cs.procurement_head_remarks,
+        })
+    if cs and cs.final_hod_decided_at:
+        approvals.append({
+            "stage": "Final HOD Vendor Approval",
+            "approver": (cs.final_hod_user.get_full_name() or cs.final_hod_user.username) if cs.final_hod_user else "Final HOD",
+            "timestamp": cs.final_hod_decided_at.strftime("%Y-%m-%d %H:%M"),
+            "decision": cs.final_hod_status,
+            "comments": cs.final_hod_remarks,
+        })
+    if po and po.supplier_confirmed_at:
+        approvals.append({
+            "stage": "Supplier PO Acknowledgment",
+            "approver": po.vendor.name if po.vendor else "Supplier",
+            "timestamp": po.supplier_confirmed_at.strftime("%Y-%m-%d %H:%M"),
+            "decision": "Confirmed",
+            "comments": po.supplier_confirmation_ref or po.supplier_confirmation_notes,
+        })
+
+    # Part 4: Exceptions / Blockers + Informational Compliance Flags
+    exceptions = []
+    est_val = float(req.estimated_total_cost or 0)
+    if est_val > 100000:
+        exceptions.append({
+            "severity": "Info",
+            "title": f"Spending Threshold Escalation ({format_inr(est_val)} > ₹1,00,000)",
+            "owner": "Procurement Head / HOD",
+            "due_date": str(req.required_delivery_date),
+        })
+    if req.is_emergency:
+        exceptions.append({
+            "severity": "Info",
+            "title": "Emergency Purchase — Requires post-facto audit review",
+            "owner": "Department Head / Finance",
+            "due_date": str(req.required_delivery_date),
+        })
+    vendor_to_check = (po.vendor if po else None) or req.selected_vendor
+    if vendor_to_check:
+        if not vendor_to_check.is_approved:
+            exceptions.append({
+                "severity": "Warning",
+                "title": f"Vendor {vendor_to_check.name} pending Approved Vendor onboarding",
+                "owner": "Procurement Officer",
+                "due_date": str(req.required_delivery_date),
+            })
+        if not vendor_to_check.bank_details_verified:
+            exceptions.append({
+                "severity": "Warning",
+                "title": f"Supplier banking details unverified for {vendor_to_check.name} (verify via callback)",
+                "owner": "Accounts Payable / Finance",
+                "due_date": str(req.required_delivery_date),
+            })
+    for iv in invs:
+        if iv.match_status == "Exception / On Hold":
+            exceptions.append({
+                "severity": "Blocker",
+                "title": f"3-Way Match Mismatch on {iv.invoice_number}: {(iv.mismatch_reasons or 'Amount/Qty discrepancy')[:140]}",
+                "owner": "Accounts Payable & Procurement Officer",
+                "due_date": str(iv.due_date),
+            })
+    for g in grns:
+        if (g.damaged_quantity or 0) > 0 or (g.rejected_quantity or 0) > 0:
+            exceptions.append({
+                "severity": "Warning",
+                "title": f"GRN {g.grn_number}: {g.damaged_quantity} damaged / {g.rejected_quantity} rejected units",
+                "owner": "Receiving / Procurement Officer",
+                "due_date": str(g.delivered_date),
+            })
+
+    current_meta = NINE_STEP_FLOW_META[step_num - 1]
+    return {
+        "requisition_id": req.requisition_id,
+        "pr_pk": req.id,
+        "title": req.title,
+        "current_step_number": step_num,
+        "current_step_title": current_meta["title"],
+        "current_step_status": step_state,
+        "current_step_display": f"Step {step_num}: {current_meta['title']} — {step_state}",
+        "nine_steps": nine_steps,
+        "documents": documents,
+        "approvals": approvals,
+        "exceptions": exceptions,
+        "next_action": {
+            "action": next_action,
+            "responsible_role": next_role,
+            "tab_id": next_tab,
+        },
+        "retention_policy": "7-Year Audit File Retention Active",
+    }
+
+
+def compute_procurement_kpis() -> dict:
+    """Computes the 6 core Procurement Lifecycle KPIs directly from database records."""
+    pos = list(ProcurementPO.objects.exclude(status="Cancelled").select_related("requisition").prefetch_related("grns"))
+    invs = list(ProcurementInvoice.objects.all())
+
+    # 1. PR-to-PO Cycle Time (days)
+    cycle_days = []
+    for p in pos:
+        if p.requisition and p.requisition.created_at:
+            end_dt = (p.issued_at.date() if p.issued_at else p.issue_date)
+            diff = (end_dt - p.requisition.created_at.date()).days
+            cycle_days.append(max(0, diff))
+    pr_to_po_cycle_days = round(sum(cycle_days) / len(cycle_days), 1) if cycle_days else 0.0
+
+    # 2. On-Time Delivery Rate (%)
+    pos_with_grn = [p for p in pos if p.grns.exists()]
+    if pos_with_grn:
+        on_time = sum(1 for p in pos_with_grn if all((g.delivered_date <= p.delivery_due_date) for g in p.grns.all() if g.delivered_date and p.delivery_due_date))
+        on_time_delivery_rate = round((on_time / len(pos_with_grn)) * 100, 1)
+    else:
+        on_time_delivery_rate = 100.0
+
+    # 3. Invoice Matching Accuracy (%)
+    if invs:
+        clean_matched = sum(1 for i in invs if i.match_status in ("Matched / Verified", "Resolved") and not (i.mismatch_reasons or "").strip())
+        invoice_matching_accuracy = round((clean_matched / len(invs)) * 100, 1)
+    else:
+        invoice_matching_accuracy = 100.0
+
+    # 4. Exception Resolution Time (days)
+    res_days = []
+    for i in invs:
+        if i.match_status in ("Matched / Verified", "Resolved") and i.verified_at and i.created_at and (i.investigation_notes or "").startswith("Corrected"):
+            res_days.append(max(0.0, (i.verified_at - i.created_at).total_seconds() / 86400.0))
+    exception_resolution_days = round(sum(res_days) / len(res_days), 1) if res_days else 0.0
+
+    # 5. PO Compliance Rate (% of POs linked to HOD-approved PRs)
+    if pos:
+        compliant = sum(1 for p in pos if p.requisition and p.requisition.hod_approval_status == "Approved")
+        po_compliance_rate = round((compliant / len(pos)) * 100, 1)
+    else:
+        po_compliance_rate = 100.0
+
+    # 6. Supplier Lead Time (avg days from PO issue_date to first GRN delivered_date)
+    lead_days = []
+    for p in pos_with_grn:
+        grn_dates = [g.delivered_date for g in p.grns.all() if g.delivered_date]
+        if grn_dates and p.issue_date:
+            lead_days.append(max(0, (min(grn_dates) - p.issue_date).days))
+    avg_supplier_lead_time_days = round(sum(lead_days) / len(lead_days), 1) if lead_days else 0.0
+
+    return {
+        "pr_to_po_cycle_days": pr_to_po_cycle_days,
+        "on_time_delivery_rate": on_time_delivery_rate,
+        "invoice_matching_accuracy": invoice_matching_accuracy,
+        "exception_resolution_days": exception_resolution_days,
+        "po_compliance_rate": po_compliance_rate,
+        "avg_supplier_lead_time_days": avg_supplier_lead_time_days,
+    }

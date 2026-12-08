@@ -12,9 +12,13 @@ from django.db.models import Q, Sum
 from .employee_ids import allocate_next_employee_id, preview_next_employee_id, sync_employee_id_sequence
 from .models import (
     Employee, DEPARTMENT_CHOICES, PurchaseOrder, PurchaseOrderItem, PO_STATUS_CHOICES,
-    GoodsReceipt, GoodsReceiptItem, SupplierInvoice, VendorPayment, ProcurementVendor
+    GoodsReceipt, GoodsReceiptItem, SupplierInvoice, VendorPayment, ProcurementVendor,
+    ProcurementPO, ProcurementInvoice, PaymentApproval, AccountingEntry
 )
-from .procurement_engine import next_sequential_code
+from .procurement_engine import (
+    next_sequential_code, log_audit, record_workflow_transition,
+    notify_roles, format_inr
+)
 
 
 def serialize_employee(emp: Employee) -> dict:
@@ -1613,13 +1617,25 @@ def api_supplier_invoice_parse(request):
 def serialize_vendor_payment(p: VendorPayment) -> dict:
     p_date = p.payment_date.isoformat() if hasattr(p.payment_date, "isoformat") else str(p.payment_date)
     c_date = p.created_at.isoformat() if hasattr(p.created_at, "isoformat") else str(p.created_at)
+    po_num = (
+        p.purchase_order.po_number
+        if p.purchase_order
+        else (p.procurement_po.po_number if p.procurement_po else "N/A")
+    )
+    inv_num = (
+        p.supplier_invoice.invoice_number
+        if p.supplier_invoice
+        else (p.procurement_invoice.invoice_number if p.procurement_invoice else "N/A")
+    )
+    po_id_val = p.purchase_order_id if p.purchase_order_id else (f"proc-{p.procurement_po_id}" if p.procurement_po_id else None)
     return {
         "id": p.id,
         "payment_number": p.payment_number,
-        "po_id": p.purchase_order_id,
-        "po_number": p.purchase_order.po_number if p.purchase_order else "N/A",
+        "po_id": po_id_val,
+        "po_number": po_num,
         "supplier_invoice_id": p.supplier_invoice_id,
-        "invoice_number": p.supplier_invoice.invoice_number if p.supplier_invoice else "N/A",
+        "procurement_invoice_id": p.procurement_invoice_id,
+        "invoice_number": inv_num,
         "vendor_name": p.vendor_name,
         "payment_date": p_date,
         "amount_paid": float(p.amount_paid),
@@ -1751,6 +1767,10 @@ def api_accounting_ledger(request):
             "paid_ratio": round(paid_ratio, 2),
             "paid_percent": min(100, int(paid_ratio * 100)),
             "payment_status": payment_status,
+            "match_status": "Verified" if invs else "Pending Invoice",
+            "can_pay": True,
+            "payment_block_reason": "",
+            "source": "purchase",
             "payments": [serialize_vendor_payment(p) for p in payments],
         }
 
@@ -1778,10 +1798,149 @@ def api_accounting_ledger(request):
         if match_search and match_status:
             ledger_rows.append(row)
 
+    role = get_user_role(request.user)
+    proc_count = 0
+    if role != "ADMIN_LITE":
+        proc_pos = ProcurementPO.objects.filter(
+            Q(status__in=["Issued", "Partially Fulfilled", "Fulfilled", "Completed"])
+            | Q(procurement_invoices__isnull=False)
+        ).distinct().select_related("vendor", "requisition").prefetch_related(
+            "po_items", "grns", "procurement_invoices", "proc_payments"
+        ).order_by("-id")
+        proc_count = proc_pos.count()
+
+        for ppo in proc_pos:
+            ordered_amt = float(ppo.total_amount or 0)
+            p_items = list(ppo.po_items.all())
+            ordered_qty = sum(i.quantity for i in p_items) if p_items else 1
+            items_summary = ", ".join([f"{i.quantity}x {i.item_name}" for i in p_items[:2]])
+            if len(p_items) > 2:
+                items_summary += f" + {len(p_items) - 2} more"
+
+            grns = list(ppo.grns.all())
+            grn_numbers = [g.grn_number for g in grns]
+            total_acc_qty = sum(g.accepted_quantity for g in grns if g.stock_updated)
+            if not grns:
+                receiving_status = "Pending Delivery"
+                receiving_percent = 0
+            elif total_acc_qty >= ordered_qty:
+                receiving_status = f"Fully Received ({total_acc_qty}/{ordered_qty})"
+                receiving_percent = 100
+            else:
+                receiving_status = f"Partially Received ({total_acc_qty}/{ordered_qty})"
+                receiving_percent = int((total_acc_qty / ordered_qty) * 100) if ordered_qty else 50
+
+            invs = list(ppo.procurement_invoices.all())
+            inv_numbers = [i.invoice_number for i in invs]
+            verified_invs = [i for i in invs if i.match_status in ("Matched / Verified", "Resolved")]
+            exception_invs = [i for i in invs if i.match_status == "Exception / On Hold"]
+            pending_invs = [i for i in invs if i.match_status == "Pending"]
+
+            billed_amt = sum(float(i.total_invoice_amount) for i in verified_invs) if verified_invs else (sum(float(i.total_invoice_amount) for i in invs) if invs else ordered_amt)
+            has_invoice_doc = any(bool(i.invoice_file) for i in invs)
+
+            if exception_invs:
+                m_status = "Exception / On Hold"
+                can_pay = False
+                block_reason = f"3-Way Match Exception on {exception_invs[0].invoice_number}: {exception_invs[0].mismatch_reasons[:120]}"
+            elif pending_invs or not verified_invs:
+                m_status = "Pending Match" if pending_invs else "Pending Invoice"
+                can_pay = False
+                block_reason = "Supplier Invoice must be entered and 3-Way Matched before payment."
+            else:
+                m_status = verified_invs[0].match_status
+                can_pay = True
+                block_reason = ""
+
+            payments = list(ppo.proc_payments.all())
+            paid_amt = sum(float(p.amount_paid) for p in payments)
+            balance_due = max(0.0, billed_amt - paid_amt)
+            paid_ratio = (paid_amt / billed_amt) if billed_amt > 0 else 0.0
+            if paid_amt >= billed_amt and billed_amt > 0:
+                payment_status = "Fully Paid"
+                fully_paid_count += 1
+            elif 0.40 <= paid_ratio <= 0.60:
+                payment_status = "Half Paid"
+                half_paid_count += 1
+            elif paid_amt > 0:
+                payment_status = "Partially Paid"
+                partial_paid_count += 1
+            else:
+                payment_status = "Unpaid"
+                unpaid_count += 1
+
+            total_ordered_sum += ordered_amt
+            total_billed_sum += billed_amt
+            total_paid_sum += paid_amt
+            total_due_sum += balance_due
+
+            v_name = ppo.vendor.name if ppo.vendor else "Supplier"
+            row = {
+                "po_id": f"proc-{ppo.id}",
+                "proc_po_id": ppo.id,
+                "po_number": ppo.po_number,
+                "vendor_name": v_name,
+                "order_date": ppo.issue_date.isoformat() if hasattr(ppo.issue_date, "isoformat") else str(ppo.issue_date),
+                "ordered_amount": round(ordered_amt, 2),
+                "ordered_qty": ordered_qty,
+                "items_summary": items_summary or (ppo.requisition.title if ppo.requisition else "Procurement Items"),
+                "items": [
+                    {
+                        "name": i.item_name,
+                        "category": i.category,
+                        "quantity": i.quantity,
+                        "price": float(i.unit_price),
+                        "total": float(i.line_total),
+                    }
+                    for i in p_items
+                ],
+                "grn_numbers": grn_numbers,
+                "grn_count": len(grns),
+                "receiving_status": receiving_status,
+                "receiving_percent": receiving_percent,
+                "received_qty": total_acc_qty,
+                "inv_numbers": inv_numbers,
+                "inv_count": len(invs),
+                "billed_amount": round(billed_amt, 2),
+                "has_invoice_doc": has_invoice_doc,
+                "total_paid": round(paid_amt, 2),
+                "balance_due": round(balance_due, 2),
+                "paid_ratio": round(paid_ratio, 2),
+                "paid_percent": min(100, int(paid_ratio * 100)),
+                "payment_status": payment_status,
+                "match_status": m_status,
+                "can_pay": can_pay,
+                "payment_block_reason": block_reason,
+                "source": "procurement",
+                "payments": [serialize_vendor_payment(p) for p in payments],
+            }
+
+            match_search = True
+            if search_q:
+                match_search = (
+                    search_q in ppo.po_number.lower()
+                    or search_q in v_name.lower()
+                    or any(search_q in g.lower() for g in grn_numbers)
+                    or any(search_q in iv.lower() for iv in inv_numbers)
+                    or search_q in payment_status.lower()
+                )
+            match_status = True
+            if status_filter:
+                if status_filter == "Half Paid":
+                    match_status = (payment_status == "Half Paid")
+                elif status_filter == "Fully Paid":
+                    match_status = (payment_status == "Fully Paid")
+                elif status_filter == "Partially Paid":
+                    match_status = (payment_status in ("Half Paid", "Partially Paid"))
+                elif status_filter == "Unpaid":
+                    match_status = (payment_status == "Unpaid")
+            if match_search and match_status:
+                ledger_rows.append(row)
+
     return JsonResponse({
         "success": True,
         "count": len(ledger_rows),
-        "total_records": len(pos),
+        "total_records": len(pos) + proc_count,
         "summary": {
             "total_ordered": round(total_ordered_sum, 2),
             "total_billed": round(total_billed_sum, 2),
@@ -1804,7 +1963,11 @@ def api_payments_list_create(request):
     POST /api/payments/
     """
     if request.method == "GET":
-        qs = VendorPayment.objects.select_related("purchase_order", "supplier_invoice").all()
+        qs = VendorPayment.objects.select_related(
+            "purchase_order", "supplier_invoice", "procurement_po", "procurement_invoice"
+        ).all()
+        if get_user_role(request.user) == "ADMIN_LITE":
+            qs = qs.filter(purchase_order__isnull=False)
         return JsonResponse({
             "success": True,
             "count": qs.count(),
@@ -1817,17 +1980,9 @@ def api_payments_list_create(request):
         except Exception as e:
             return JsonResponse({"success": False, "error": f"Invalid JSON: {str(e)}"}, status=400)
 
-        po_id = data.get("po_id") or data.get("purchase_order_id")
-        if not po_id:
+        raw_po_id = data.get("po_id") or data.get("purchase_order_id") or data.get("procurement_po_id")
+        if not raw_po_id:
             return JsonResponse({"success": False, "error": "Purchase Order ID is required"}, status=400)
-
-        try:
-            po_id_int = int(po_id)
-        except (ValueError, TypeError):
-            return JsonResponse({"success": False, "error": "Invalid Purchase Order ID"}, status=400)
-
-        if not PurchaseOrder.objects.filter(pk=po_id_int).exists():
-            return JsonResponse({"success": False, "error": "Purchase Order not found"}, status=404)
 
         try:
             amt_paid = float(data.get("amount_paid") or 0.0)
@@ -1842,6 +1997,122 @@ def api_payments_list_create(request):
         except ValueError:
             return JsonResponse({"success": False, "error": "Payment date must be YYYY-MM-DD."}, status=400)
         p_type = data.get("payment_type") or "Full"
+
+        raw_str = str(raw_po_id).strip()
+        is_proc_po = raw_str.startswith("proc-") or bool(data.get("procurement_po_id"))
+        if is_proc_po:
+            role = get_user_role(request.user)
+            if role == "ADMIN_LITE":
+                return JsonResponse({"success": False, "error": "Access denied for Admin Lite."}, status=403)
+            if role not in ("ADMIN", "ACCOUNTANT", "FINANCE"):
+                return JsonResponse({"success": False, "error": "Only Accountants or Admins can record Procurement payments."}, status=403)
+            try:
+                proc_po_id_int = int(raw_str.replace("proc-", ""))
+            except (ValueError, TypeError):
+                return JsonResponse({"success": False, "error": "Invalid Procurement PO ID."}, status=400)
+            if not ProcurementPO.objects.filter(pk=proc_po_id_int).exists():
+                return JsonResponse({"success": False, "error": "Procurement Purchase Order not found."}, status=404)
+
+            payment = None
+            for _ in range(10):
+                pay_num = next_sequential_code(VendorPayment, "payment_number", "PAY-2026-", width=3)
+                try:
+                    with transaction.atomic():
+                        ppo = ProcurementPO.objects.select_for_update().get(pk=proc_po_id_int)
+                        invs = list(ppo.procurement_invoices.all())
+                        if not invs:
+                            return JsonResponse({"success": False, "error": "Payment blocked: Enter and 3-way match a Supplier Invoice before recording payment."}, status=400)
+                        exception_invs = [i for i in invs if i.match_status in ("Exception / On Hold", "Pending")]
+                        if exception_invs:
+                            return JsonResponse({
+                                "success": False,
+                                "error": f"Payment blocked: Invoice {exception_invs[0].invoice_number} is '{exception_invs[0].match_status}'. Resolve mismatch before paying.",
+                            }, status=400)
+
+                        verified_invs = [i for i in invs if i.match_status in ("Matched / Verified", "Resolved")]
+                        inv_obj = verified_invs[0]
+                        billed_amt = sum(float(i.total_invoice_amount) for i in verified_invs)
+                        already_paid = sum(float(p.amount_paid) for p in ppo.proc_payments.all())
+                        remaining_due = max(0.0, billed_amt - already_paid)
+                        if billed_amt > 0 and amt_paid > remaining_due + 0.01:
+                            return JsonResponse(
+                                {
+                                    "success": False,
+                                    "error": f"Payment amount ({amt_paid:.2f}) exceeds remaining balance due ({remaining_due:.2f}).",
+                                },
+                                status=400,
+                            )
+
+                        v_name = ppo.vendor.name if ppo.vendor else "Supplier"
+                        payment = VendorPayment.objects.create(
+                            payment_number=pay_num,
+                            procurement_po=ppo,
+                            procurement_invoice=inv_obj,
+                            vendor_name=v_name,
+                            payment_date=p_date,
+                            amount_paid=Decimal(str(round(amt_paid, 2))),
+                            payment_type=p_type,
+                            payment_method=data.get("payment_method") or "Bank Wire",
+                            reference_number=(data.get("reference_number") or "").strip(),
+                            notes=(data.get("notes") or "").strip(),
+                        )
+
+                        new_total_paid = already_paid + amt_paid
+                        is_full_paid = new_total_paid >= billed_amt - 0.01
+                        req = ppo.requisition
+                        if hasattr(req, "payment_approval"):
+                            pa = req.payment_approval
+                            pa.status = "Paid" if is_full_paid else "Approved"
+                            pa.paid_date = datetime.date.fromisoformat(p_date) if is_full_paid else pa.paid_date
+                            pa.payment_method = payment.payment_method
+                            if payment.reference_number:
+                                pa.payment_reference = payment.reference_number
+                            pa.save()
+
+                        je_num = next_sequential_code(AccountingEntry, "journal_entry_number", "JE-2026-", width=4)
+                        AccountingEntry.objects.create(
+                            requisition=req,
+                            journal_entry_number=je_num,
+                            entry_date=datetime.date.fromisoformat(p_date),
+                            amount=payment.amount_paid,
+                            cost_centre=req.cost_centre or "CC-ENG-101",
+                            narration=f"Payment {payment.payment_number} settled against {ppo.po_number} / {inv_obj.invoice_number}",
+                            posted_by=request.user,
+                        )
+
+                        old_po_status = ppo.status
+                        if is_full_paid and ppo.status in ("Issued", "Partially Fulfilled", "Fulfilled"):
+                            ppo.status = "Completed"
+                            ppo.save(update_fields=["status"])
+                            if req:
+                                req.status = "Process Complete"
+                                req.current_step = 14
+                                req.save(update_fields=["status", "current_step"])
+
+                        actor_name = request.user.get_full_name() or request.user.username
+                        if req:
+                            log_audit(req, 14, "Accounting Payment Recorded", actor_name, role, f"Recorded {payment.payment_number} ({format_inr(payment.amount_paid)}) against {ppo.po_number}. PO status: {old_po_status} -> {ppo.status}.")
+                            record_workflow_transition(req, 13, 14, old_po_status, ppo.status, "Paid" if is_full_paid else "Partial Payment", payment.payment_number, actor_name)
+                            notify_roles(["ADMIN", "PROCUREMENT_HEAD", "HOD"], req, f"Payment Recorded: {ppo.po_number}", f"{payment.payment_number} ({format_inr(payment.amount_paid)}) recorded for {ppo.po_number}.", "PAYMENT_RECORDED", "invoices")
+                    break
+                except IntegrityError:
+                    continue
+            if not payment:
+                return JsonResponse({"success": False, "error": "Could not allocate unique payment number."}, status=500)
+
+            return JsonResponse({
+                "success": True,
+                "message": f"Payment {payment.payment_number} (₹{payment.amount_paid}) recorded successfully!",
+                "payment": serialize_vendor_payment(payment),
+            }, status=201)
+
+        try:
+            po_id_int = int(raw_str)
+        except (ValueError, TypeError):
+            return JsonResponse({"success": False, "error": "Invalid Purchase Order ID"}, status=400)
+
+        if not PurchaseOrder.objects.filter(pk=po_id_int).exists():
+            return JsonResponse({"success": False, "error": "Purchase Order not found"}, status=404)
 
         payment = None
         for _ in range(10):
@@ -1916,9 +2187,14 @@ def api_payment_delete(request, pk):
         p = VendorPayment.objects.get(pk=pk)
         num = p.payment_number
         po_obj = p.purchase_order
+        ppo_obj = p.procurement_po
         p.delete()
         if po_obj:
             sync_po_status(po_obj)
+        if ppo_obj and ppo_obj.status == "Completed":
+            has_confirmed_grn = ppo_obj.grns.filter(stock_updated=True).exists()
+            ppo_obj.status = "Fulfilled" if has_confirmed_grn else "Issued"
+            ppo_obj.save(update_fields=["status"])
         return JsonResponse({"success": True, "message": f"Payment {num} removed successfully!"})
     except VendorPayment.DoesNotExist:
         return JsonResponse({"success": False, "error": "Payment record not found"}, status=404)

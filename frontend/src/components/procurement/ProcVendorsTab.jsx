@@ -176,6 +176,7 @@ export default function ProcVendorsTab({ reloadNonce, onReloadAll, showToast }) 
               <th>Email</th>
               <th>Tax / GSTIN</th>
               <th>Vetting</th>
+              <th>Bank Check (Info)</th>
               <th>Rating</th>
             </tr>
           </thead>
@@ -191,6 +192,28 @@ export default function ProcVendorsTab({ reloadNonce, onReloadAll, showToast }) 
                 <td>{v.tax_id}</td>
                 <td>
                   <StatusBadge status={v.vetting_status} />
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    className={`badge ${v.bank_details_verified ? "badge-green" : "badge-amber"}`}
+                    style={{ cursor: "pointer", border: "none" }}
+                    title="Click to toggle informational banking verification"
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch(`/api/procurement/vendors/${v.id}/bank-details/`, {
+                          method: "POST",
+                          body: JSON.stringify({ bank_details_verified: !v.bank_details_verified }),
+                        });
+                        showToast(res.message, "success");
+                        onReloadAll();
+                      } catch (e) {
+                        showToast(e.message, "error");
+                      }
+                    }}
+                  >
+                    {v.bank_details_verified ? "Verified" : "Callback Pending"}
+                  </button>
                 </td>
                 <td>{v.rating} / 5.0</td>
               </tr>

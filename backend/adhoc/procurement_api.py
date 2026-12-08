@@ -56,6 +56,7 @@ from .models import (
 )
 from .procurement_engine import (
     WORKFLOW_STEPS_META,
+    NINE_STEP_FLOW_META,
     STATUS_TO_STEP,
     format_inr,
     next_sequential_code,
@@ -66,6 +67,8 @@ from .procurement_engine import (
     notify_roles,
     confirm_grn_and_update_stock,
     perform_three_way_match,
+    build_nine_step_status,
+    compute_procurement_kpis,
     execute_step_1_create_requisition,
     execute_step_2_check_budget,
     execute_step_3_dept_approval,
@@ -210,6 +213,8 @@ def serialize_vendor(v: ProcurementVendor) -> dict:
         "vetting_status": v.vetting_status,
         "is_approved": v.is_approved,
         "rating": float(v.rating or 4.5),
+        "bank_account_last4": v.bank_account_last4 or "",
+        "bank_details_verified": bool(v.bank_details_verified),
     }
 
 
@@ -376,6 +381,7 @@ def serialize_rfq(rfq: RFQ) -> dict:
     return {
         "id": rfq.id,
         "rfq_number": rfq.rfq_number,
+        "solicitation_type": rfq.solicitation_type or "RFQ",
         "title": rfq.title,
         "requisition_id": req.id,
         "pr_number": req.requisition_id,
@@ -515,6 +521,14 @@ def serialize_proc_po(po: ProcurementPO) -> dict:
         ]
     ordered_qty = sum(i["quantity"] for i in items) or 1
     received_accepted_qty = sum(g.accepted_quantity for g in po.grns.filter(stock_updated=True))
+    paid_amt = sum((p.amount_paid for p in po.proc_payments.all()), Decimal("0.00"))
+    balance_due = max(Decimal("0.00"), (po.total_amount or Decimal("0.00")) - paid_amt)
+    if paid_amt >= (po.total_amount or Decimal("0.00")) and (po.total_amount or Decimal("0.00")) > 0:
+        pay_status = "Paid"
+    elif paid_amt > 0:
+        pay_status = "Partially Paid"
+    else:
+        pay_status = "Unpaid"
 
     return {
         "id": po.id,
@@ -560,6 +574,19 @@ def serialize_proc_po(po: ProcurementPO) -> dict:
         "ordered_qty": ordered_qty,
         "received_accepted_qty": received_accepted_qty,
         "remaining_qty": max(0, ordered_qty - received_accepted_qty),
+        "supplier_confirmed": bool(po.supplier_confirmed),
+        "supplier_confirmed_at": po.supplier_confirmed_at.strftime("%Y-%m-%d %H:%M") if po.supplier_confirmed_at else None,
+        "supplier_confirmation_ref": po.supplier_confirmation_ref or "",
+        "supplier_confirmation_notes": po.supplier_confirmation_notes or "",
+        "amendment_notes": po.amendment_notes or "",
+        "shipment_status": po.shipment_status or "Awaiting Shipment",
+        "dispatch_tracking": po.dispatch_tracking or "",
+        "fulfilled_at": po.fulfilled_at.strftime("%Y-%m-%d %H:%M") if po.fulfilled_at else None,
+        "paid_amount": float(paid_amt),
+        "paid_amount_formatted": format_inr(paid_amt),
+        "balance_due": float(balance_due),
+        "balance_due_formatted": format_inr(balance_due),
+        "payment_status": pay_status,
         "issued_at": po.issued_at.strftime("%Y-%m-%d %H:%M") if po.issued_at else None,
     }
 
@@ -706,6 +733,8 @@ def serialize_requisition_summary(req: PurchaseRequisition) -> dict:
         "estimated_total_cost_formatted": format_inr(req.estimated_total_cost),
         "urgency": req.urgency,
         "urgency_priority": req.urgency,
+        "is_emergency": bool(req.is_emergency),
+        "spending_threshold_note": "Escalated (> ₹1,00,000)" if float(req.estimated_total_cost or 0) > 100000 else "Within Dept HOD Limit",
         "current_step": step_num,
         "current_step_meta": get_step_meta(step_num),
         "status": req.status,
@@ -784,6 +813,7 @@ def serialize_requisition_detail(req: PurchaseRequisition) -> dict:
 
     data["procurement_grns"] = [serialize_proc_grn(g) for g in req.procurement_grns.all().order_by("-id")]
     data["procurement_invoices"] = [serialize_proc_invoice(inv) for inv in req.procurement_invoices.all().order_by("-id")]
+    data["nine_step_summary"] = build_nine_step_status(req)
 
     data["audit_logs"] = [
         {
@@ -914,6 +944,7 @@ def api_procurement_dashboard(request):
         "dept_distribution": dept_distribution,
         "status_distribution": status_distribution,
         "recent_audit_logs": recent_logs,
+        "workflow_kpis": compute_procurement_kpis(),
     })
 
 
@@ -1065,7 +1096,7 @@ def api_procurement_requisition_detail(request, pk):
             return JsonResponse({"success": False, "error": "Only Requesters or Admins can edit requisitions."}, status=403)
         if role == "REQUESTER" and req.requester_user_id and req.requester_user_id != request.user.id:
             return JsonResponse({"success": False, "error": "You can only edit your own requisitions."}, status=403)
-        if req.status not in ("Draft", "Clarification Required", "Revision Required"):
+        if req.status not in ("Draft", "Clarification Required", "Revision Required", "HOD Rejected", "Dept Rejected"):
             return JsonResponse({"success": False, "error": f"Cannot edit PR in status '{req.status}'."}, status=400)
 
         body = _parse_json_body(request)
@@ -1075,6 +1106,8 @@ def api_procurement_requisition_detail(request, pk):
                     setattr(req, field, body[field])
             if "urgency" in body:
                 req.urgency = body["urgency"]
+            if "is_emergency" in body:
+                req.is_emergency = bool(body["is_emergency"])
             if "required_delivery_date" in body and body["required_delivery_date"]:
                 req.required_delivery_date = body["required_delivery_date"]
             if "items" in body and isinstance(body["items"], list) and body["items"]:
@@ -1111,7 +1144,7 @@ def api_pr_submit(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     req = _get_req_by_pk_or_code(pk)
-    if req.status not in ("Draft", "Clarification Required", "Revision Required"):
+    if req.status not in ("Draft", "Clarification Required", "Revision Required", "HOD Rejected", "Dept Rejected"):
         return JsonResponse({"success": False, "error": f"PR {req.requisition_id} is already submitted ({req.status})."}, status=400)
 
     old_status = req.status
@@ -1228,6 +1261,7 @@ def api_hod_approve(request, pk):
     priority = (body.get("priority") or req.urgency or "Standard").strip()
     instructions = (body.get("instructions") or comments or "").strip()
     exp_date = body.get("expected_completion_date") or body.get("target_date") or None
+    direct_po = bool(body.get("direct_po", False))
     approver_name = request.user.get_full_name() or request.user.username
 
     assigned_officer = None
@@ -1247,12 +1281,18 @@ def api_hod_approve(request, pk):
         req.urgency = priority
 
         if linked_po:
-            req.final_hod_approval_status = "Approved"
-            req.final_hod_user = request.user
-            req.final_hod_decision_date = timezone.now()
-            req.final_hod_remarks = comments
-            linked_po.approved_by = request.user
-            linked_po.status = "Approved"
+            if direct_po:
+                req.final_hod_approval_status = "Approved"
+                req.final_hod_user = request.user
+                req.final_hod_decision_date = timezone.now()
+                req.final_hod_remarks = comments
+                linked_po.approved_by = request.user
+                linked_po.status = "Approved"
+            else:
+                # Keep provisional PO as Draft until sourcing + Final HOD Vendor Approval completes
+                req.final_hod_approval_status = "Pending"
+                linked_po.approved_by = None
+                linked_po.status = "Draft"
             linked_po.save(update_fields=["approved_by", "status"])
 
         if assigned_officer:
@@ -1697,15 +1737,20 @@ def api_rfqs_list_create(request):
             except Exception:
                 req_del_date = None
 
+        sol_type = str(body.get("solicitation_type") or "RFQ").upper().strip()
+        if sol_type not in ("RFQ", "RFP", "RFB", "DIRECT"):
+            sol_type = "RFQ"
+        prefix = f"{sol_type}-2026-"
         rfq = None
         for _ in range(10):
-            rfq_num = explicit_rfq_num or next_sequential_code(RFQ, "rfq_number", "RFQ-2026-", width=4)
+            rfq_num = explicit_rfq_num or next_sequential_code(RFQ, "rfq_number", prefix, width=4)
             try:
                 with transaction.atomic():
                     rfq = RFQ.objects.create(
                         requisition=req,
                         rfq_number=rfq_num,
-                        title=body.get("title") or f"RFQ for {req.title}",
+                        solicitation_type=sol_type,
+                        title=body.get("title") or f"{sol_type} for {req.title}",
                         created_by=request.user,
                         specifications=body.get("specifications") or req.specification_notes or req.title,
                         delivery_requirements=body.get("delivery_requirements") or f"Deliver to {req.department} by {req_del_date}",
@@ -1983,6 +2028,9 @@ def api_rfq_quotations(request, pk):
 @procurement_access_required
 def api_quotation_file_download(request, pk):
     q = get_object_or_404(VendorQuotation, pk=pk)
+    err = _check_officer_isolation(request, q.rfq.requisition)
+    if err:
+        return err
     if not q.quotation_file:
         return JsonResponse({"success": False, "error": "No PDF file attached to this quotation."}, status=404)
     fname = q.quote_doc_name or q.quotation_file.name.split("/")[-1]
@@ -2001,6 +2049,9 @@ def api_quotation_correct(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     q = get_object_or_404(VendorQuotation, pk=pk)
+    err = _check_officer_isolation(request, q.rfq.requisition)
+    if err:
+        return err
     body = _parse_json_body(request)
     reason = (body.get("reason") or "").strip()
     if not reason:
@@ -2101,7 +2152,9 @@ def api_submit_technical_evaluation(request, pk):
     req = _get_req_by_pk_or_code(pk)
     role = get_user_role(request.user)
     if role == "REQUESTER" and req.requester_user_id and req.requester_user_id != request.user.id:
-        return JsonResponse({"success": False, "error": "Only the original requester of this PR can perform Technical Evaluation."}, status=403)
+        creator_role = get_user_role(req.requester_user)
+        if creator_role == "REQUESTER":
+            return JsonResponse({"success": False, "error": "Only the original requester of this PR can perform Technical Evaluation."}, status=403)
 
     rfq = req.rfqs.order_by("-id").first()
     if not rfq or not rfq.quotations.exists():
@@ -2544,8 +2597,9 @@ def api_final_hod_approval_queue(request):
 
     profile = getattr(request.user, "profile", None)
     if role == "HOD" and profile and profile.department:
-        pending_cs = pending_cs.filter(Q(requisition__department__iexact=profile.department) | Q(requisition__department=""))
-        history_cs = history_cs.filter(Q(requisition__department__iexact=profile.department) | Q(requisition__department=""))
+        dept_q = Q(requisition__department__iexact=profile.department) | Q(requisition__department="") | Q(requisition__procurement_po__isnull=False)
+        pending_cs = pending_cs.filter(dept_q)
+        history_cs = history_cs.filter(dept_q)
 
     return JsonResponse({
         "success": True,
@@ -2638,7 +2692,9 @@ def api_proc_pos_list(request):
         ).prefetch_related("po_items", "requisition__items", "grns").all().order_by("-id")
         ready_prs = PurchaseRequisition.objects.filter(
             final_hod_approval_status="Approved", status="Ready for PO"
-        ).filter(procurement_po__isnull=True).select_related("selected_vendor", "requester_user", "final_hod_user").prefetch_related("items").order_by("-id")
+        ).filter(
+            Q(procurement_po__isnull=True) | Q(procurement_po__status__in=["Draft", "Pending HOD Approval"])
+        ).select_related("selected_vendor", "requester_user", "final_hod_user").prefetch_related("items").order_by("-id")
 
         if role == "PROCUREMENT_OFFICER":
             pos = pos.filter(Q(requisition__assigned_officer=request.user) | Q(requisition__requester_user=request.user))
@@ -2931,11 +2987,12 @@ def api_proc_pos_list(request):
 
 
 @csrf_exempt
-@role_required("PROCUREMENT_OFFICER", "ADMIN")
+@role_required("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ADMIN")
 def api_create_proc_po(request, pk):
     """
     POST /api/procurement/requisitions/<id>/create-po/
     Strictly blocks PO creation if Final HOD Vendor Approval has NOT been granted!
+    If a provisional Draft PO already exists from Stage 1, updates it cleanly with Final HOD-approved terms.
     """
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
@@ -2951,8 +3008,9 @@ def api_create_proc_po(request, pk):
             "code": "FINAL_HOD_APPROVAL_REQUIRED",
         }, status=400)
 
-    if hasattr(req, "procurement_po"):
-        return JsonResponse({"success": False, "error": f"Purchase Order {req.procurement_po.po_number} already exists for {req.requisition_id}."}, status=400)
+    existing_po = getattr(req, "procurement_po", None)
+    if existing_po and existing_po.status in ("Issued", "Partially Fulfilled", "Fulfilled", "Completed"):
+        return JsonResponse({"success": False, "error": f"Purchase Order {existing_po.po_number} has already been issued and cannot be overwritten."}, status=400)
 
     body = _parse_json_body(request)
     cs = getattr(req, "comparative_statement", None)
@@ -2974,35 +3032,42 @@ def api_create_proc_po(request, pk):
     actor_name = request.user.get_full_name() or request.user.username
     po = None
     for _ in range(10):
-        po_num = explicit_po_num or next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4)
+        po_num = explicit_po_num or (existing_po.po_number if existing_po else next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4))
         try:
             with transaction.atomic():
-                po = ProcurementPO.objects.create(
-                    requisition=req,
-                    po_number=po_num,
-                    vendor=vendor,
-                    approved_quotation=q,
-                    issue_date=body.get("issue_date") or datetime.date.today(),
-                    delivery_due_date=body.get("delivery_due_date") or (datetime.date.today() + datetime.timedelta(days=(q.delivery_lead_time_days if q else 14))),
-                    delivery_schedule=body.get("delivery_schedule") or f"Within {q.delivery_lead_time_days if q else 14} days from PO date",
-                    payment_terms=body.get("payment_terms") or (q.payment_terms if q else "Net 30 Days"),
-                    warranty_terms=body.get("warranty_terms") or (f"{q.warranty_months} Months OEM Warranty" if q else "24 Months OEM Warranty"),
-                    subtotal_amount=subtotal,
-                    discount_amount=disc_amt,
-                    tax_rate=tax_rate,
-                    tax_amount=tax_amt,
-                    additional_charges=addl,
-                    total_amount=total_amt,
-                    authorized_by=actor_name,
-                    created_by=request.user,
-                    approved_by=req.final_hod_user,
-                    status="Issued" if issue_now else "Draft",
-                    issued_at=timezone.now() if issue_now else None,
-                    shipping_address=body.get("shipping_address") or "Adhoc Enterprise Corp, Receiving Dock A, Tech Park, Bengaluru 560066",
-                    billing_address=body.get("billing_address") or "Adhoc Enterprise Corp Accounts Payable, Tech Park, Bengaluru 560066",
-                    terms_and_conditions=body.get("terms_and_conditions") or "1. Quote PO number on all delivery notes and invoices.\n2. Goods subject to quality inspection on receipt.\n3. Payment released after 3-way match verification.",
-                    notes=body.get("notes") or f"Generated from approved CS {cs.cs_number if cs else ''}",
-                )
+                defaults_po = {
+                    "po_number": po_num,
+                    "vendor": vendor,
+                    "approved_quotation": q,
+                    "issue_date": body.get("issue_date") or datetime.date.today(),
+                    "delivery_due_date": body.get("delivery_due_date") or (datetime.date.today() + datetime.timedelta(days=(q.delivery_lead_time_days if q else 14))),
+                    "delivery_schedule": body.get("delivery_schedule") or f"Within {q.delivery_lead_time_days if q else 14} days from PO date",
+                    "payment_terms": body.get("payment_terms") or (q.payment_terms if q else "Net 30 Days"),
+                    "warranty_terms": body.get("warranty_terms") or (f"{q.warranty_months} Months OEM Warranty" if q else "24 Months OEM Warranty"),
+                    "subtotal_amount": subtotal,
+                    "discount_amount": disc_amt,
+                    "tax_rate": tax_rate,
+                    "tax_amount": tax_amt,
+                    "additional_charges": addl,
+                    "total_amount": total_amt,
+                    "authorized_by": actor_name,
+                    "created_by": existing_po.created_by if (existing_po and existing_po.created_by) else request.user,
+                    "approved_by": req.final_hod_user,
+                    "status": "Issued" if issue_now else "Approved",
+                    "issued_at": timezone.now() if issue_now else None,
+                    "shipping_address": body.get("shipping_address") or (existing_po.shipping_address if existing_po else "Adhoc Enterprise Corp, Receiving Dock A, Tech Park, Bengaluru 560066"),
+                    "billing_address": body.get("billing_address") or (existing_po.billing_address if existing_po else "Adhoc Enterprise Corp Accounts Payable, Tech Park, Bengaluru 560066"),
+                    "terms_and_conditions": body.get("terms_and_conditions") or (existing_po.terms_and_conditions if existing_po else "1. Quote PO number on all delivery notes and invoices.\n2. Goods subject to quality inspection on receipt.\n3. Payment released after 3-way match verification."),
+                    "notes": body.get("notes") or f"Generated from approved CS {cs.cs_number if cs else ''}",
+                }
+                if existing_po:
+                    for k_fld, k_val in defaults_po.items():
+                        setattr(existing_po, k_fld, k_val)
+                    existing_po.save()
+                    po = existing_po
+                    po.po_items.all().delete()
+                else:
+                    po = ProcurementPO.objects.create(requisition=req, **defaults_po)
 
                 # Populate PO Line Items proportionally matched to quotation subtotal
                 req_items = list(req.items.all())
@@ -3061,6 +3126,8 @@ def api_issue_proc_po(request, pk):
         return err
     if req.final_hod_approval_status != "Approved":
         return JsonResponse({"success": False, "error": "Cannot issue PO without Final HOD approval."}, status=400)
+    if po.status in ("Issued", "Partially Fulfilled", "Fulfilled", "Completed"):
+        return JsonResponse({"success": False, "error": f"PO {po.po_number} is already {po.status}."}, status=400)
 
     po.status = "Issued"
     po.issued_at = timezone.now()
@@ -3075,6 +3142,37 @@ def api_issue_proc_po(request, pk):
     log_audit(req, 11, "Purchase Order Issued", actor_name, get_user_role(request.user), f"Issued PO {po.po_number} ({format_inr(po.total_amount)}).")
     notify_roles(["STORE_USER"], req, f"PO Issued: {po.po_number}", f"PO {po.po_number} issued to {po.vendor.name}. Awaiting Goods Receipt.", "PO_ISSUED", "grn")
     return JsonResponse({"success": True, "message": f"PO {po.po_number} issued.", "purchase_order": serialize_proc_po(po)})
+
+
+@csrf_exempt
+@role_required("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ADMIN")
+def api_confirm_proc_po_supplier(request, pk):
+    """POST /api/procurement/purchase-orders/<id>/confirm-supplier/ - Records vendor acknowledgment of an issued PO."""
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    po = get_object_or_404(ProcurementPO, pk=pk)
+    req = po.requisition
+    err = _check_officer_isolation(request, req)
+    if err:
+        return err
+    if po.status not in ("Issued", "Partially Fulfilled", "Fulfilled"):
+        return JsonResponse({"success": False, "error": f"PO {po.po_number} must be Issued before recording supplier confirmation."}, status=400)
+
+    body = _parse_json_body(request)
+    ref = (body.get("confirmation_ref") or f"ACK-{po.po_number}").strip()
+    notes = (body.get("confirmation_notes") or "Supplier confirmed delivery schedule and PO terms.").strip()
+    actor_name = request.user.get_full_name() or request.user.username
+
+    po.supplier_confirmed = True
+    po.supplier_confirmed_at = timezone.now()
+    po.supplier_confirmation_ref = ref
+    po.supplier_confirmation_notes = notes
+    po.save(update_fields=["supplier_confirmed", "supplier_confirmed_at", "supplier_confirmation_ref", "supplier_confirmation_notes"])
+
+    log_audit(req, 11, "Supplier Confirmation Recorded", actor_name, get_user_role(request.user), f"PO {po.po_number} acknowledged by supplier. Ref: {ref}. {notes}")
+    record_workflow_transition(req, req.current_step, req.current_step, req.status, req.status, "Supplier Confirmed", f"Ref: {ref}", actor_name)
+    notify_roles(["STORE_USER", "HOD"], req, f"Supplier Confirmed PO: {po.po_number}", f"{po.vendor.name} acknowledged PO {po.po_number} (Ref: {ref}).", "SUPPLIER_CONFIRMED", "grn")
+    return JsonResponse({"success": True, "message": f"Supplier confirmation recorded for PO {po.po_number}.", "purchase_order": serialize_proc_po(po)})
 
 
 @csrf_exempt
@@ -3100,6 +3198,9 @@ def api_proc_grns_list_create(request):
     if request.method == "GET":
         grns = ProcurementGRN.objects.select_related("procurement_po__vendor", "requisition").prefetch_related("grn_items").all().order_by("-id")
         issued_pos = ProcurementPO.objects.filter(status__in=["Issued", "Partially Fulfilled"]).select_related("vendor", "requisition").order_by("-id")
+        if role == "PROCUREMENT_OFFICER":
+            grns = grns.filter(requisition__assigned_officer=request.user)
+            issued_pos = issued_pos.filter(requisition__assigned_officer=request.user)
         return JsonResponse({
             "success": True,
             "goods_receipts": [serialize_proc_grn(g) for g in grns],
@@ -3123,22 +3224,84 @@ def api_proc_grns_list_create(request):
         is_disputed = bool(body.get("is_disputed", False))
 
         items_in = body.get("items", [])
+        # Pre-validate received & accepted quantities against outstanding PO quantities
+        parsed_grn_items = []
         tot_ord = 0
         tot_recv = 0
         tot_acc = 0
         tot_rej = 0
         tot_dmg = 0
 
+        try:
+            if items_in:
+                for it in items_in:
+                    po_item = ProcurementPOItem.objects.filter(pk=it.get("po_item_id"), procurement_po=po).first() if it.get("po_item_id") else None
+                    item_name = it.get("item_name") or (po_item.item_name if po_item else req.title)
+                    ord_q = int(po_item.quantity if po_item else (it.get("ordered_quantity") or 1))
+                    recv_q = int(it.get("received_quantity") or 0)
+                    acc_q = int(it.get("accepted_quantity") if it.get("accepted_quantity") is not None else (0 if is_disputed else recv_q))
+                    rej_q = int(it.get("rejected_quantity") or 0)
+                    dmg_q = int(it.get("damaged_quantity") or 0)
+                    if min(recv_q, acc_q, rej_q, dmg_q) < 0:
+                        return JsonResponse({"success": False, "error": f"Quantities cannot be negative for '{item_name}'."}, status=400)
+                    if not is_disputed and recv_q <= 0 and len(items_in) == 1:
+                        return JsonResponse({"success": False, "error": f"Received quantity must be greater than zero for '{item_name}'."}, status=400)
+                    if acc_q + rej_q + dmg_q > recv_q and recv_q > 0:
+                        return JsonResponse({"success": False, "error": f"Accepted + Rejected + Damaged ({acc_q + rej_q + dmg_q}) cannot exceed Received ({recv_q}) for '{item_name}'."}, status=400)
+
+                    prev_acc = sum(
+                        gi.accepted_quantity
+                        for gi in ProcurementGRNItem.objects.filter(grn__procurement_po=po, grn__stock_updated=True, item_name=item_name)
+                    )
+                    outstanding = max(0, ord_q - prev_acc)
+                    if recv_q > outstanding or acc_q > outstanding:
+                        return JsonResponse({
+                            "success": False,
+                            "error": f"Over-receipt blocked for '{item_name}': Received/Accepted qty ({recv_q}) exceeds remaining outstanding PO qty ({outstanding} of {ord_q}).",
+                        }, status=400)
+
+                    parsed_grn_items.append({
+                        "po_item": po_item,
+                        "item_name": item_name,
+                        "category": it.get("category") or (po_item.category if po_item else "Hardware"),
+                        "unit_measure": it.get("unit_measure") or (po_item.unit_measure if po_item else "Units"),
+                        "ordered_quantity": ord_q,
+                        "previously_received_quantity": prev_acc,
+                        "received_quantity": recv_q,
+                        "accepted_quantity": acc_q,
+                        "rejected_quantity": rej_q,
+                        "damaged_quantity": dmg_q,
+                        "batch_number": it.get("batch_number") or "",
+                        "remarks": it.get("remarks", ""),
+                    })
+                    tot_ord += ord_q
+                    tot_recv += recv_q
+                    tot_acc += acc_q
+                    tot_rej += rej_q
+                    tot_dmg += dmg_q
+            else:
+                tot_ord = sum(i.quantity for i in po.po_items.all()) or 1
+                tot_recv = int(body.get("received_quantity") or tot_ord)
+                tot_acc = int(body.get("accepted_quantity") if body.get("accepted_quantity") is not None else (0 if is_disputed else tot_recv))
+                tot_rej = int(body.get("rejected_quantity") or (tot_recv if is_disputed else 0))
+                tot_dmg = int(body.get("damaged_quantity") or 0)
+                if min(tot_recv, tot_acc, tot_rej, tot_dmg) < 0:
+                    return JsonResponse({"success": False, "error": "Quantities cannot be negative."}, status=400)
+                prev_tot_acc = sum(g.accepted_quantity for g in po.grns.filter(stock_updated=True))
+                outstanding_tot = max(0, tot_ord - prev_tot_acc)
+                if tot_recv > outstanding_tot or tot_acc > outstanding_tot:
+                    return JsonResponse({
+                        "success": False,
+                        "error": f"Over-receipt blocked: Received qty ({tot_recv}) exceeds remaining outstanding PO qty ({outstanding_tot}).",
+                    }, status=400)
+        except (ValueError, TypeError):
+            return JsonResponse({"success": False, "error": "Invalid numeric quantity in Goods Receipt."}, status=400)
+
         grn = None
         for _ in range(10):
             grn_num = explicit_grn_num or next_sequential_code(ProcurementGRN, "grn_number", "GRN-PROC-2026-", width=4)
             try:
                 with transaction.atomic():
-                    tot_ord = 0
-                    tot_recv = 0
-                    tot_acc = 0
-                    tot_rej = 0
-                    tot_dmg = 0
                     grn = ProcurementGRN.objects.create(
                         requisition=req,
                         procurement_po=po,
@@ -3158,47 +3321,22 @@ def api_proc_grns_list_create(request):
                         received_by_user=request.user,
                     )
 
-                    if items_in:
-                        for it in items_in:
-                            po_item = ProcurementPOItem.objects.filter(pk=it.get("po_item_id")).first() if it.get("po_item_id") else None
-                            ord_q = int(it.get("ordered_quantity") or (po_item.quantity if po_item else 1))
-                            recv_q = max(0, int(it.get("received_quantity") or 0))
-                            acc_q = max(0, int(it.get("accepted_quantity") if it.get("accepted_quantity") is not None else recv_q))
-                            rej_q = max(0, int(it.get("rejected_quantity") or 0))
-                            dmg_q = max(0, int(it.get("damaged_quantity") or 0))
-                            if acc_q + rej_q + dmg_q > recv_q and recv_q > 0:
-                                acc_q = max(0, recv_q - rej_q - dmg_q)
-
-                            prev_acc = sum(
-                                gi.accepted_quantity
-                                for gi in ProcurementGRNItem.objects.filter(grn__procurement_po=po, grn__stock_updated=True, item_name=it.get("item_name") or (po_item.item_name if po_item else req.title))
-                            )
-                            ProcurementGRNItem.objects.create(
-                                grn=grn,
-                                po_item=po_item,
-                                item_name=it.get("item_name") or (po_item.item_name if po_item else req.title),
-                                category=it.get("category") or (po_item.category if po_item else "Hardware"),
-                                unit_measure=it.get("unit_measure") or (po_item.unit_measure if po_item else "Units"),
-                                ordered_quantity=ord_q,
-                                previously_received_quantity=prev_acc,
-                                received_quantity=recv_q,
-                                accepted_quantity=acc_q,
-                                rejected_quantity=rej_q,
-                                damaged_quantity=dmg_q,
-                                batch_number=it.get("batch_number") or grn.batch_number,
-                                remarks=it.get("remarks", ""),
-                            )
-                            tot_ord += ord_q
-                            tot_recv += recv_q
-                            tot_acc += acc_q
-                            tot_rej += rej_q
-                            tot_dmg += dmg_q
-                    else:
-                        tot_ord = sum(i.quantity for i in po.po_items.all()) or 1
-                        tot_recv = int(body.get("received_quantity") or tot_ord)
-                        tot_acc = int(body.get("accepted_quantity") if body.get("accepted_quantity") is not None else (0 if is_disputed else tot_recv))
-                        tot_rej = int(body.get("rejected_quantity") or (tot_recv if is_disputed else 0))
-                        tot_dmg = int(body.get("damaged_quantity") or 0)
+                    for gi_data in parsed_grn_items:
+                        ProcurementGRNItem.objects.create(
+                            grn=grn,
+                            po_item=gi_data["po_item"],
+                            item_name=gi_data["item_name"],
+                            category=gi_data["category"],
+                            unit_measure=gi_data["unit_measure"],
+                            ordered_quantity=gi_data["ordered_quantity"],
+                            previously_received_quantity=gi_data["previously_received_quantity"],
+                            received_quantity=gi_data["received_quantity"],
+                            accepted_quantity=gi_data["accepted_quantity"],
+                            rejected_quantity=gi_data["rejected_quantity"],
+                            damaged_quantity=gi_data["damaged_quantity"],
+                            batch_number=gi_data["batch_number"] or grn.batch_number,
+                            remarks=gi_data["remarks"],
+                        )
 
                     grn.ordered_quantity = tot_ord
                     grn.received_quantity = tot_recv
@@ -3295,8 +3433,13 @@ def api_proc_invoices_list_create(request):
         invs = ProcurementInvoice.objects.select_related("procurement_po", "procurement_grn", "requisition", "vendor").prefetch_related("items").all().order_by("-id")
         grns_ready = ProcurementGRN.objects.filter(stock_updated=True).select_related("procurement_po__vendor", "requisition").order_by("-id")
         pos_list = ProcurementPO.objects.select_related("vendor", "requisition").all().order_by("-id")
+        if role == "PROCUREMENT_OFFICER":
+            invs = invs.filter(requisition__assigned_officer=request.user)
+            grns_ready = grns_ready.filter(requisition__assigned_officer=request.user)
+            pos_list = pos_list.filter(requisition__assigned_officer=request.user)
         return JsonResponse({
             "success": True,
+            "next_invoice_number": next_sequential_code(ProcurementInvoice, "invoice_number", "SINV-2026-", width=4),
             "invoices": [serialize_proc_invoice(i) for i in invs],
             "confirmed_grns": [serialize_proc_grn(g) for g in grns_ready],
             "purchase_orders": [serialize_proc_po(p) for p in pos_list],
@@ -3314,8 +3457,11 @@ def api_proc_invoices_list_create(request):
         grn = ProcurementGRN.objects.filter(pk=grn_id, procurement_po=po).first() if grn_id else po.grns.filter(stock_updated=True).last()
 
         explicit_inv_num = (body.get("invoice_number") or "").strip()
-        if explicit_inv_num and ProcurementInvoice.objects.filter(invoice_number__iexact=explicit_inv_num).exists():
-            return JsonResponse({"success": False, "error": f"Invoice number '{explicit_inv_num}' already exists."}, status=400)
+        if explicit_inv_num and (
+            ProcurementInvoice.objects.filter(invoice_number__iexact=explicit_inv_num).exists()
+            or (po.vendor and ProcurementInvoice.objects.filter(vendor=po.vendor, invoice_number__iexact=explicit_inv_num).exists())
+        ):
+            return JsonResponse({"success": False, "error": f"Duplicate invoice rejected: Invoice number '{explicit_inv_num}' already exists."}, status=400)
 
         try:
             basic = Decimal(str(body.get("basic_amount") or 0))
@@ -3389,6 +3535,7 @@ def api_proc_invoices_list_create(request):
             "success": True,
             "message": f"Invoice {inv.invoice_number} status: {inv.match_status}.",
             "invoice": serialize_proc_invoice(inv),
+            "next_invoice_number": next_sequential_code(ProcurementInvoice, "invoice_number", "SINV-2026-", width=4),
         }, status=201)
 
     return HttpResponseNotAllowed(["GET", "POST"])
@@ -3401,6 +3548,52 @@ def api_proc_invoice_match(request, pk):
         return HttpResponseNotAllowed(["POST"])
     inv = perform_three_way_match(int(pk), request.user)
     return JsonResponse({"success": True, "message": f"Three-way match result: {inv.match_status}", "invoice": serialize_proc_invoice(inv)})
+
+
+@csrf_exempt
+@role_required("ACCOUNTANT", "ADMIN")
+def api_proc_invoice_correct_rematch(request, pk):
+    """POST /api/procurement/invoices/<id>/correct-rematch/ - Authorized invoice correction + automatic 3-way re-match."""
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    inv = get_object_or_404(ProcurementInvoice, pk=pk)
+    body = _parse_json_body(request)
+    reason = (body.get("correction_reason") or body.get("reason") or "").strip()
+    if not reason:
+        return JsonResponse({"success": False, "error": "Correction reason is mandatory."}, status=400)
+
+    try:
+        if "invoiced_quantity" in body and body["invoiced_quantity"] not in (None, ""):
+            inv.invoiced_quantity = max(1, int(body["invoiced_quantity"]))
+        if "basic_amount" in body and body["basic_amount"] not in (None, ""):
+            inv.basic_amount = Decimal(str(body["basic_amount"]))
+        if "discount_amount" in body and body["discount_amount"] not in (None, ""):
+            inv.discount_amount = Decimal(str(body["discount_amount"]))
+        if "gst_amount" in body and body["gst_amount"] not in (None, ""):
+            inv.gst_amount = Decimal(str(body["gst_amount"]))
+        if "additional_charges" in body and body["additional_charges"] not in (None, ""):
+            inv.additional_charges = Decimal(str(body["additional_charges"]))
+        if "total_invoice_amount" in body and body["total_invoice_amount"] not in (None, ""):
+            inv.total_invoice_amount = Decimal(str(body["total_invoice_amount"]))
+        else:
+            inv.total_invoice_amount = max(Decimal("0.00"), inv.basic_amount - inv.discount_amount + inv.gst_amount + inv.additional_charges)
+        if body.get("supplier_name"):
+            inv.supplier_name = str(body["supplier_name"]).strip()
+    except (ValueError, TypeError, InvalidOperation):
+        return JsonResponse({"success": False, "error": "Invalid numeric values for corrected invoice fields."}, status=400)
+
+    actor_name = request.user.get_full_name() or request.user.username
+    with transaction.atomic():
+        inv.investigation_notes = f"Corrected by {actor_name}: {reason}".strip()
+        inv.save()
+        log_audit(inv.requisition, 13, "Invoice Corrected & Re-matched", actor_name, get_user_role(request.user), f"Updated {inv.invoice_number}: Qty={inv.invoiced_quantity}, Total={format_inr(inv.total_invoice_amount)}. Reason: {reason}")
+        inv = perform_three_way_match(inv.id, request.user)
+
+    return JsonResponse({
+        "success": True,
+        "message": f"Invoice {inv.invoice_number} corrected. Re-match status: {inv.match_status}.",
+        "invoice": serialize_proc_invoice(inv),
+    })
 
 
 @csrf_exempt
@@ -3434,6 +3627,9 @@ def api_proc_invoice_investigate(request, pk):
 @procurement_access_required
 def api_proc_invoice_file(request, pk):
     inv = get_object_or_404(ProcurementInvoice, pk=pk)
+    err = _check_officer_isolation(request, inv.requisition)
+    if err:
+        return err
     if not inv.invoice_file:
         return JsonResponse({"success": False, "error": "No PDF file attached."}, status=404)
     fname = inv.invoice_file_name or inv.invoice_file.name.split("/")[-1]
@@ -3595,8 +3791,10 @@ def api_procurement_vendors(request):
                         tax_id=body.get("tax_id", ""),
                         category=body.get("category") or body.get("primary_category") or "Hardware & Compute",
                         vetting_status=body.get("vetting_status", "Vetted"),
-                        is_approved=True,
+                        is_approved=bool(body.get("is_approved", True)),
                         rating=Decimal(str(body.get("rating", 4.5))),
+                        bank_account_last4=str(body.get("bank_account_last4", "") or "")[:12],
+                        bank_details_verified=bool(body.get("bank_details_verified", True)),
                     )
                 break
             except IntegrityError:
@@ -3611,10 +3809,34 @@ def api_procurement_vendors(request):
 @csrf_exempt
 @procurement_access_required
 def api_procurement_audit_logs(request):
+    role = get_user_role(request.user)
     req_id = request.GET.get("req_id")
+    search_q = (request.GET.get("q") or "").strip()
+
     qs = ProcurementAuditLog.objects.select_related("requisition").all().order_by("-timestamp")
+    wh_qs = WorkflowHistory.objects.select_related("requisition").all().order_by("-timestamp")
+
+    if role == "PROCUREMENT_OFFICER":
+        qs = qs.filter(requisition__assigned_officer=request.user)
+        wh_qs = wh_qs.filter(requisition__assigned_officer=request.user)
     if req_id:
         qs = qs.filter(requisition__requisition_id=req_id)
+        wh_qs = wh_qs.filter(requisition__requisition_id=req_id)
+    if search_q:
+        qs = qs.filter(
+            Q(requisition__requisition_id__icontains=search_q)
+            | Q(action__icontains=search_q)
+            | Q(actor_name__icontains=search_q)
+            | Q(details__icontains=search_q)
+        )
+        wh_qs = wh_qs.filter(
+            Q(requisition__requisition_id__icontains=search_q)
+            | Q(from_status__icontains=search_q)
+            | Q(to_status__icontains=search_q)
+            | Q(actor__icontains=search_q)
+            | Q(comments__icontains=search_q)
+        )
+
     logs = [
         {
             "id": lg.id,
@@ -3629,7 +3851,22 @@ def api_procurement_audit_logs(request):
         }
         for lg in qs[:150]
     ]
-    return JsonResponse({"success": True, "count": len(logs), "audit_logs": logs})
+    transitions = [
+        {
+            "id": wh.id,
+            "requisition_id": wh.requisition.requisition_id if wh.requisition else "GLOBAL",
+            "from_step": wh.from_step,
+            "to_step": wh.to_step,
+            "previous_status": wh.from_status,
+            "new_status": wh.to_status,
+            "decision": wh.decision,
+            "action_by": wh.actor,
+            "timestamp": wh.timestamp.strftime("%Y-%m-%d %H:%M:%S") if wh.timestamp else "",
+            "remarks": wh.comments,
+        }
+        for wh in wh_qs[:100]
+    ]
+    return JsonResponse({"success": True, "count": len(logs), "audit_logs": logs, "workflow_history": transitions})
 
 
 @csrf_exempt
@@ -3659,6 +3896,7 @@ def api_procurement_reports(request):
         "stock_valuation": format_inr(sum(s.last_unit_cost * s.available_quantity for s in StockItem.objects.all())),
         "total_invoices_matched": ProcurementInvoice.objects.filter(match_status__in=["Matched / Verified", "Resolved"]).count(),
         "total_invoices_exception": ProcurementInvoice.objects.filter(match_status="Exception / On Hold").count(),
+        "workflow_kpis": compute_procurement_kpis(),
     })
 
 
@@ -3883,3 +4121,92 @@ def api_rfq_submit_selection(request, pk):
         "success": False,
         "error": "Selected vendor quotation must pass Technical Evaluation (Requester) and Commercial Evaluation (Accountant) before Comparative Statement submission.",
     }, status=400)
+
+
+# -----------------------------------------------------------------------------
+# 9-STEP WORKFLOW STATUS REPORT, ORDER FULFILLMENT & VENDOR BANK DETAILS
+# -----------------------------------------------------------------------------
+@csrf_exempt
+@procurement_access_required
+def api_requisition_workflow_status(request, pk):
+    """GET /api/procurement/requisitions/<pk>/workflow-status/ - Standardized 9-step & 5-part output."""
+    req = _get_req_by_pk_or_code(pk)
+    err = _check_officer_isolation(request, req)
+    if err:
+        return err
+    return JsonResponse({
+        "success": True,
+        "workflow_status": build_nine_step_status(req),
+        "steps_meta": NINE_STEP_FLOW_META,
+    })
+
+
+@csrf_exempt
+@procurement_access_required
+def api_workflow_overview(request):
+    """GET /api/procurement/workflow-overview/ - Summary of PRs mapped into Steps 1-9."""
+    role = get_user_role(request.user)
+    qs = PurchaseRequisition.objects.select_related(
+        "selected_vendor", "assigned_officer", "hod_user", "procurement_head_user", "final_hod_user",
+        "procurement_po", "procurement_po__vendor", "comparative_statement", "payment_approval",
+    ).prefetch_related(
+        "rfqs", "procurement_grns", "procurement_invoices", "procurement_po__proc_payments"
+    ).order_by("-id")
+    if role == "PROCUREMENT_OFFICER":
+        qs = qs.filter(assigned_officer=request.user)
+    elif role == "REQUESTER":
+        qs = qs.filter(Q(requester_user=request.user) | Q(requester_name__iexact=request.user.get_full_name()))
+
+    items = [build_nine_step_status(r) for r in qs[:50]]
+    return JsonResponse({
+        "success": True,
+        "count": len(items),
+        "steps_meta": NINE_STEP_FLOW_META,
+        "workflow_kpis": compute_procurement_kpis(),
+        "records": items,
+    })
+
+
+@csrf_exempt
+@role_required("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "STORE_USER", "ADMIN")
+def api_proc_po_fulfillment(request, pk):
+    """POST /api/procurement/purchase-orders/<pk>/fulfillment/ - Updates Step 5 dispatch/shipment tracking."""
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    po = get_object_or_404(ProcurementPO, pk=pk)
+    err = _check_officer_isolation(request, po.requisition)
+    if err:
+        return err
+    body = _parse_json_body(request)
+    new_ship = (body.get("shipment_status") or "").strip()
+    valid_ship = ("Awaiting Shipment", "Dispatched", "In Transit", "Partially Delivered", "Delivered")
+    if new_ship and new_ship not in valid_ship:
+        return JsonResponse({"success": False, "error": f"Invalid shipment_status. Allowed: {', '.join(valid_ship)}"}, status=400)
+    if new_ship:
+        po.shipment_status = new_ship
+    if "dispatch_tracking" in body:
+        po.dispatch_tracking = str(body.get("dispatch_tracking") or "")[:140]
+    if po.shipment_status == "Delivered" and not po.fulfilled_at:
+        po.fulfilled_at = timezone.now()
+    po.save()
+    actor = request.user.get_full_name() or request.user.username
+    log_audit(po.requisition, 12, "Order Fulfillment Updated", actor, get_user_role(request.user), f"PO {po.po_number}: {po.shipment_status} (Ref: {po.dispatch_tracking or '-'})")
+    return JsonResponse({"success": True, "message": f"PO {po.po_number} fulfillment updated to {po.shipment_status}.", "purchase_order": serialize_proc_po(po)})
+
+
+@csrf_exempt
+@role_required("PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "ACCOUNTANT", "ADMIN")
+def api_vendor_bank_update(request, pk):
+    """POST /api/procurement/vendors/<pk>/bank-details/ - Informational vendor bank update/verification."""
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    v = get_object_or_404(ProcurementVendor, pk=pk)
+    body = _parse_json_body(request)
+    if "bank_account_last4" in body:
+        v.bank_account_last4 = str(body.get("bank_account_last4") or "")[:12]
+    if "bank_details_verified" in body:
+        v.bank_details_verified = bool(body.get("bank_details_verified"))
+    if "is_approved" in body:
+        v.is_approved = bool(body.get("is_approved"))
+    v.save()
+    return JsonResponse({"success": True, "message": f"Vendor {v.name} details updated.", "vendor": serialize_vendor(v)})

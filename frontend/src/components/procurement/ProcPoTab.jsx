@@ -42,7 +42,7 @@ const EMPTY_ITEM = {
   discount_percent: 0,
 };
 
-export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast }) {
+export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloadAll, showToast }) {
   const todayStr = new Date().toISOString().split("T")[0];
   const defaultDueStr = new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0];
 
@@ -53,12 +53,18 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
   const canHodReview = ["HOD", "ADMIN"].includes(role);
   const canAssignTeam = ["HOD", "PROCUREMENT_HEAD", "ADMIN"].includes(role);
 
-  const [activeSection, setActiveSection] = useState(() => (canCreate ? "po-form" : "ordered-products"));
+  const [activeSection, setActiveSection] = useState(() =>
+    stepMode === "step4" ? "hod-approved" : canCreate ? "po-form" : "ordered-products"
+  );
   useEffect(() => {
-    if (!canCreate && activeSection === "po-form") {
+    if (stepMode === "step4" && activeSection === "po-form") {
+      setActiveSection("hod-approved");
+    } else if (stepMode === "step1" && canCreate && activeSection === "hod-approved") {
+      setActiveSection("po-form");
+    } else if (!canCreate && activeSection === "po-form") {
       setActiveSection("ordered-products");
     }
-  }, [canCreate, activeSection]);
+  }, [canCreate, activeSection, stepMode]);
 
   // Purchase Order Form State
   const [showOrderForm, setShowOrderForm] = useState(true);
@@ -277,6 +283,19 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
   async function issuePoNow(poId) {
     try {
       const res = await apiFetch(`/api/procurement/purchase-orders/${poId}/issue/`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      showToast(res.message, "success");
+      onReloadAll();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
+  async function confirmSupplierNow(poId) {
+    try {
+      const res = await apiFetch(`/api/procurement/purchase-orders/${poId}/confirm-supplier/`, {
         method: "POST",
         body: JSON.stringify({}),
       });
@@ -902,6 +921,11 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                           </td>
                           <td>
                             <StatusBadge status={p.status} />
+                            {p.supplier_confirmed && (
+                              <div style={{ fontSize: 11, color: "#15803d", fontWeight: 600, marginTop: 2 }}>
+                                Supplier Confirmed
+                              </div>
+                            )}
                           </td>
                           <td className="actions-cell" style={{ whiteSpace: "nowrap" }}>
                             <div className="actions-wrapper">
@@ -933,6 +957,15 @@ export default function ProcPoTab({ role, reloadNonce, onReloadAll, showToast })
                                   onClick={() => issuePoNow(p.id)}
                                 >
                                   Issue PO
+                                </button>
+                              )}
+                              {p.status === "Issued" && !p.supplier_confirmed && canIssuePo && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => confirmSupplierNow(p.id)}
+                                >
+                                  Confirm Supplier
                                 </button>
                               )}
                             </div>
