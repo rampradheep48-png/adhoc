@@ -452,18 +452,216 @@ export function PrDetailModal({ req, onClose }) {
 
 export default function ProcRequisitionsTab({
   role,
-  stepMode = "step1",
   reloadNonce,
   onReloadAll,
+  onOpenNewPrModal,
+  onOpenEditPrModal,
+  onOpenViewPrModal,
   showToast,
 }) {
+  const [subView, setSubView] = useState("pr-list");
+  const [reqs, setReqs] = useState([]);
+  const [searchQ, setSearchQ] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setError("");
+    const qs = searchQ.trim() ? `?q=${encodeURIComponent(searchQ.trim())}&page_size=50` : "?page_size=50";
+    apiFetch(`/api/procurement/requisitions/${qs}`)
+      .then((res) => {
+        if (!cancelled) setReqs(res.requisitions || []);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadNonce, searchQ]);
+
+  async function submitPrNow(prId) {
+    try {
+      const res = await apiFetch(`/api/procurement/requisitions/${prId}/submit/`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      showToast(res.message || "PR submitted to HOD.", "success");
+      onReloadAll();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
+  const canReviseRole = ["ADMIN", "REQUESTER"].includes(role);
+  const canUseDirectForm = ["ADMIN", "REQUESTER", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT"].includes(role);
+
   return (
-    <ProcPoTab
-      role={role}
-      stepMode={stepMode}
-      reloadNonce={reloadNonce}
-      onReloadAll={onReloadAll}
-      showToast={showToast}
-    />
+    <>
+      <div className="purchase-subnav-container" style={{ marginBottom: 16 }}>
+        <div className="purchase-subnav-buttons">
+          <button
+            type="button"
+            className={`btn-purchase-sub ${subView === "pr-list" ? "active" : ""}`}
+            onClick={() => setSubView("pr-list")}
+          >
+            <span>Purchase Requisitions ({reqs.length})</span>
+          </button>
+          {canUseDirectForm && (
+            <button
+              type="button"
+              className={`btn-purchase-sub ${subView === "po-form" ? "active" : ""}`}
+              onClick={() => setSubView("po-form")}
+            >
+              <span>Purchase Request Form &amp; Line Items</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {subView === "pr-list" ? (
+        <div className="proc-section-card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16 }}>Step 1: Need Identification &amp; Purchase Requisitions</h3>
+              <p className="proc-card-desc" style={{ margin: "3px 0 0" }}>
+                Create, revise, and submit Purchase Requisitions with cost centre budget codes, required delivery dates, and estimated totals.
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input
+                type="text"
+                className="input-control"
+                style={{ width: 220 }}
+                placeholder="Filter PR #, title, cost centre..."
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+              />
+              {canReviseRole && onOpenNewPrModal && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={onOpenNewPrModal}>
+                  + New PR
+                </button>
+              )}
+            </div>
+          </div>
+
+          {error ? (
+            <div style={{ color: "#b91c1c", fontSize: 13 }}>{error}</div>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>PR # / Title</th>
+                    <th>Dept / Cost Centre</th>
+                    <th>Delivery &amp; Priority</th>
+                    <th>Est. Cost &amp; Threshold</th>
+                    <th>Workflow Status</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reqs.length ? (
+                    reqs.map((r) => {
+                      const canEditThis =
+                        canReviseRole &&
+                        ["Draft", "Clarification Required", "Revision Required", "HOD Rejected", "Dept Rejected"].includes(r.status);
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <strong>{r.requisition_id}</strong>
+                            <div style={{ fontWeight: 600 }}>{r.title}</div>
+                            <div className="proc-muted-xs">Requester: {r.requester_name} &middot; {r.items_count} item(s)</div>
+                          </td>
+                          <td>
+                            <div>{r.department}</div>
+                            <div className="proc-muted-xs">{r.cost_centre}</div>
+                          </td>
+                          <td>
+                            <div>Due: {r.required_delivery_date}</div>
+                            <div className="proc-muted-xs">
+                              {r.urgency}
+                              {r.is_emergency && (
+                                <span className="badge badge-red" style={{ marginLeft: 5, fontSize: 10 }}>
+                                  Emergency
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="amount-text">
+                            <strong>{r.estimated_total_cost_formatted}</strong>
+                            <div className="proc-muted-xs">{r.spending_threshold_note}</div>
+                          </td>
+                          <td>
+                            <StatusBadge status={r.status} />
+                            {r.po_number && (
+                              <div className="proc-muted-xs">PO: {r.po_number}</div>
+                            )}
+                          </td>
+                          <td className="text-right" style={{ whiteSpace: "nowrap" }}>
+                            {onOpenViewPrModal && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ marginRight: 4 }}
+                                onClick={() => onOpenViewPrModal(r.id)}
+                              >
+                                View
+                              </button>
+                            )}
+                            {canEditThis && onOpenEditPrModal && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ marginRight: 4 }}
+                                onClick={() => onOpenEditPrModal(r.id)}
+                              >
+                                Revise
+                              </button>
+                            )}
+                            {canEditThis && (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ marginRight: 4 }}
+                                onClick={() => submitPrNow(r.id)}
+                              >
+                                Submit
+                              </button>
+                            )}
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={`${API_BASE}/api/procurement/requisitions/${r.id}/pdf/`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              PDF
+                            </a>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="empty-state">
+                        No Purchase Requisitions found. Click &ldquo;+ New Purchase Requisition&rdquo; above to create one.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        <ProcPoTab
+          role={role}
+          stepMode="step1"
+          reloadNonce={reloadNonce}
+          onReloadAll={onReloadAll}
+          showToast={showToast}
+        />
+      )}
+    </>
   );
 }

@@ -921,9 +921,10 @@ def compute_procurement_kpis() -> dict:
     pr_to_po_cycle_days = round(sum(cycle_days) / len(cycle_days), 1) if cycle_days else 0.0
 
     # 2. On-Time Delivery Rate (%)
-    pos_with_grn = [p for p in pos if p.grns.exists()]
+    grn_map = {p.id: list(p.grns.all()) for p in pos}
+    pos_with_grn = [p for p in pos if grn_map.get(p.id)]
     if pos_with_grn:
-        on_time = sum(1 for p in pos_with_grn if all((g.delivered_date <= p.delivery_due_date) for g in p.grns.all() if g.delivered_date and p.delivery_due_date))
+        on_time = sum(1 for p in pos_with_grn if all((g.delivered_date <= p.delivery_due_date) for g in grn_map[p.id] if g.delivered_date and p.delivery_due_date))
         on_time_delivery_rate = round((on_time / len(pos_with_grn)) * 100, 1)
     else:
         on_time_delivery_rate = 100.0
@@ -952,7 +953,7 @@ def compute_procurement_kpis() -> dict:
     # 6. Supplier Lead Time (avg days from PO issue_date to first GRN delivered_date)
     lead_days = []
     for p in pos_with_grn:
-        grn_dates = [g.delivered_date for g in p.grns.all() if g.delivered_date]
+        grn_dates = [g.delivered_date for g in grn_map[p.id] if g.delivered_date]
         if grn_dates and p.issue_date:
             lead_days.append(max(0, (min(grn_dates) - p.issue_date).days))
     avg_supplier_lead_time_days = round(sum(lead_days) / len(lead_days), 1) if lead_days else 0.0

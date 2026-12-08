@@ -54,17 +54,17 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
   const canAssignTeam = ["HOD", "PROCUREMENT_HEAD", "ADMIN"].includes(role);
 
   const [activeSection, setActiveSection] = useState(() =>
-    stepMode === "step4" ? "hod-approved" : canCreate ? "po-form" : "ordered-products"
+    stepMode === "step4" ? "ordered-products" : canCreate ? "po-form" : "ordered-products"
   );
   useEffect(() => {
     if (stepMode === "step4" && activeSection === "po-form") {
-      setActiveSection("hod-approved");
-    } else if (stepMode === "step1" && canCreate && activeSection === "hod-approved") {
+      setActiveSection("ordered-products");
+    } else if (stepMode === "step1" && canCreate) {
       setActiveSection("po-form");
     } else if (!canCreate && activeSection === "po-form") {
       setActiveSection("ordered-products");
     }
-  }, [canCreate, activeSection, stepMode]);
+  }, [canCreate, stepMode]);
 
   // Purchase Order Form State
   const [showOrderForm, setShowOrderForm] = useState(true);
@@ -435,7 +435,7 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
 
       <div className="purchase-subnav-container" style={{ marginBottom: 18 }}>
         <div className="purchase-subnav-buttons">
-          {canCreate && (
+          {canCreate && stepMode !== "step4" && (
             <button
               type="button"
               className={`btn-purchase-sub ${activeSection === "po-form" ? "active" : ""}`}

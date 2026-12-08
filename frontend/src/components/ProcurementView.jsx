@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch, getRoleCode } from "../utils/api";
-import { PrDetailModal, PrFormModal } from "./procurement/ProcRequisitionsTab";
+import ProcRequisitionsTab, { PrDetailModal, PrFormModal } from "./procurement/ProcRequisitionsTab";
 import ProcPoTab from "./procurement/ProcPoTab";
 import ProcHodTab from "./procurement/ProcHodTab";
 import ProcHeadAssignTab from "./procurement/ProcHeadAssignTab";
@@ -162,6 +162,16 @@ export default function ProcurementView({
     }
   }
 
+  async function openEditPrModal(prId) {
+    try {
+      const res = await apiFetch(`/api/procurement/requisitions/${prId}/`);
+      setEditingPr(res.requisition);
+      setPrFormModalOpen(true);
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
   if (!active) return null;
 
   const k = (dashboard && dashboard.kpis) || {};
@@ -224,12 +234,11 @@ export default function ProcurementView({
         </div>
       </div>
 
-      {dashboard && dashboard.kpis && (
         <div className="stats-grid" style={{ marginBottom: 16 }}>
           <div className="stat-card">
             <div className="stat-icon" style={{ background: "#eff6ff", color: "#2563eb", fontWeight: 800 }}>REQ</div>
             <div>
-              <div className="stat-val">{k.total_requisitions || 0}</div>
+              <div className="stat-val">{dashboard ? (k.total_requisitions || 0) : "..."}</div>
               <div className="stat-desc">
                 Requests &middot; Cycle {wk.pr_to_po_cycle_days ?? 0}d &middot; Compliance {wk.po_compliance_rate ?? 100}%
               </div>
@@ -238,7 +247,7 @@ export default function ProcurementView({
           <div className="stat-card">
             <div className="stat-icon" style={{ background: "#fef3c7", color: "#b45309", fontWeight: 800 }}>RFQ</div>
             <div>
-              <div className="stat-val">{k.active_rfqs || 0}</div>
+              <div className="stat-val">{dashboard ? (k.active_rfqs || 0) : "..."}</div>
               <div className="stat-desc">
                 Active Solicitations &middot; {k.pending_evaluations || 0} Evals &middot; Lead {wk.avg_supplier_lead_time_days ?? 0}d
               </div>
@@ -247,7 +256,7 @@ export default function ProcurementView({
           <div className="stat-card">
             <div className="stat-icon" style={{ background: "#dcfce7", color: "#15803d", fontWeight: 800 }}>PO</div>
             <div>
-              <div className="stat-val">{k.active_pos || 0}</div>
+              <div className="stat-val">{dashboard ? (k.active_pos || 0) : "..."}</div>
               <div className="stat-desc">
                 Orders &middot; {wk.on_time_delivery_rate ?? 100}% On-Time &middot; {k.goods_received || 0} GRNs
               </div>
@@ -263,7 +272,6 @@ export default function ProcurementView({
             </div>
           </div>
         </div>
-      )}
 
       <div className="proc-tabs-header">
         <div className="proc-nav-tabs" id="procNavTabsList">
@@ -293,12 +301,16 @@ export default function ProcurementView({
 
       <div id="procWorkspaceHost">
         {activeTab === "step1" && (
-          <ProcPoTab
-            key="step1"
+          <ProcRequisitionsTab
             role={role}
-            stepMode="step1"
             reloadNonce={reloadNonce}
             onReloadAll={reloadAll}
+            onOpenNewPrModal={() => {
+              setEditingPr(null);
+              setPrFormModalOpen(true);
+            }}
+            onOpenEditPrModal={openEditPrModal}
+            onOpenViewPrModal={openViewPrModal}
             showToast={showToast}
           />
         )}
