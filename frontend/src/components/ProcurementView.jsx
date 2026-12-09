@@ -449,9 +449,23 @@ export default function ProcurementView({
                   type="button"
                   className="proc-btn-back"
                   id="btnProcLauncherBack"
+                  title="Go back"
+                  aria-label="Go back"
                   onClick={() => setMenuLevel("root")}
                 >
-                  BACK
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <line x1="19" y1="12" x2="5" y2="12" />
+                    <polyline points="12 19 5 12 12 5" />
+                  </svg>
                 </button>
               </div>
             )}

@@ -1552,16 +1552,13 @@ body.modal-open {
 }
 
 .proc-btn-back {
+  width: 36px;
   height: 36px;
-  padding: 0 18px;
+  padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: 50%;
   background: linear-gradient(135deg, #ff758c 0%, #ff5e7e 100%);
   color: #ffffff;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
