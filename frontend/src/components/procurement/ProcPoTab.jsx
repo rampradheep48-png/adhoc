@@ -42,7 +42,15 @@ const EMPTY_ITEM = {
   discount_percent: 0,
 };
 
-export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloadAll, showToast }) {
+export default function ProcPoTab({
+  role,
+  stepMode = "all",
+  controlledSection,
+  hideSubnav = false,
+  reloadNonce,
+  onReloadAll,
+  showToast,
+}) {
   const todayStr = new Date().toISOString().split("T")[0];
   const defaultDueStr = new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0];
 
@@ -56,6 +64,7 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
   const [activeSection, setActiveSection] = useState(() =>
     stepMode === "step4" ? "ordered-products" : canCreate ? "po-form" : "ordered-products"
   );
+  const currentSection = controlledSection || activeSection;
   useEffect(() => {
     if (stepMode === "step4" && activeSection === "po-form") {
       setActiveSection("ordered-products");
@@ -433,12 +442,13 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
         </div>
       </div>
 
+      {!hideSubnav && (
       <div className="purchase-subnav-container" style={{ marginBottom: 18 }}>
         <div className="purchase-subnav-buttons">
           {canCreate && stepMode !== "step4" && (
             <button
               type="button"
-              className={`btn-purchase-sub ${activeSection === "po-form" ? "active" : ""}`}
+              className={`btn-purchase-sub ${currentSection === "po-form" ? "active" : ""}`}
               id="btnPoSecForm"
               onClick={() => setActiveSection("po-form")}
             >
@@ -453,7 +463,7 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
           )}
           <button
             type="button"
-            className={`btn-purchase-sub ${activeSection === "ordered-products" ? "active" : ""}`}
+            className={`btn-purchase-sub ${currentSection === "ordered-products" ? "active" : ""}`}
             id="btnPoSecProducts"
             onClick={() => setActiveSection("ordered-products")}
           >
@@ -465,7 +475,7 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
           </button>
           <button
             type="button"
-            className={`btn-purchase-sub ${activeSection === "hod-approved" ? "active" : ""}`}
+            className={`btn-purchase-sub ${currentSection === "hod-approved" ? "active" : ""}`}
             id="btnPoSecHodApproved"
             onClick={() => setActiveSection("hod-approved")}
           >
@@ -477,8 +487,9 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
           </button>
         </div>
       </div>
+      )}
 
-      {activeSection === "po-form" && canCreate && (
+      {currentSection === "po-form" && canCreate && (
         <form onSubmit={submitDirectOrder}>
           <section className="form-card" style={{ marginBottom: 18 }}>
             <div className="form-card-header">
@@ -805,7 +816,7 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
         </form>
       )}
 
-      {activeSection === "ordered-products" && (
+      {currentSection === "ordered-products" && (
       <div className="proc-section-card">
         <div
           style={{
@@ -988,7 +999,7 @@ export default function ProcPoTab({ role, stepMode = "all", reloadNonce, onReloa
       </div>
       )}
 
-      {activeSection === "hod-approved" && (
+      {currentSection === "hod-approved" && (
       <div className="proc-section-card">
         <h3 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 700 }}>
           Final HOD Approved PRs — Ready for Purchase Order Creation

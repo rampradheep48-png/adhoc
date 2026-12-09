@@ -458,8 +458,11 @@ export default function ProcRequisitionsTab({
   onOpenEditPrModal,
   onOpenViewPrModal,
   showToast,
+  controlledSubView,
+  hideSubnav = false,
 }) {
   const [subView, setSubView] = useState("pr-list");
+  const activeSubView = controlledSubView || subView;
   const [reqs, setReqs] = useState([]);
   const [searchQ, setSearchQ] = useState("");
   const [error, setError] = useState("");
@@ -498,11 +501,12 @@ export default function ProcRequisitionsTab({
 
   return (
     <>
+      {!hideSubnav && (
       <div className="purchase-subnav-container" style={{ marginBottom: 16 }}>
         <div className="purchase-subnav-buttons">
           <button
             type="button"
-            className={`btn-purchase-sub ${subView === "pr-list" ? "active" : ""}`}
+            className={`btn-purchase-sub ${activeSubView === "pr-list" ? "active" : ""}`}
             onClick={() => setSubView("pr-list")}
           >
             <span>Purchase Requisitions ({reqs.length})</span>
@@ -510,7 +514,7 @@ export default function ProcRequisitionsTab({
           {canUseDirectForm && (
             <button
               type="button"
-              className={`btn-purchase-sub ${subView === "po-form" ? "active" : ""}`}
+              className={`btn-purchase-sub ${activeSubView === "po-form" ? "active" : ""}`}
               onClick={() => setSubView("po-form")}
             >
               <span>Purchase Request Form &amp; Line Items</span>
@@ -518,8 +522,9 @@ export default function ProcRequisitionsTab({
           )}
         </div>
       </div>
+      )}
 
-      {subView === "pr-list" ? (
+      {activeSubView === "pr-list" ? (
         <div className="proc-section-card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
             <div>
@@ -657,6 +662,8 @@ export default function ProcRequisitionsTab({
         <ProcPoTab
           role={role}
           stepMode="step1"
+          controlledSection="po-form"
+          hideSubnav
           reloadNonce={reloadNonce}
           onReloadAll={onReloadAll}
           showToast={showToast}
