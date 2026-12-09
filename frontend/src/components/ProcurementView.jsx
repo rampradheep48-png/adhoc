@@ -212,7 +212,6 @@ export default function ProcurementView({
   const [step4Sub, setStep4Sub] = useState("ordered-products");
   const [step9Sub, setStep9Sub] = useState("report");
   const [menuLevel, setMenuLevel] = useState("root");
-  const [menuCollapsed, setMenuCollapsed] = useState(false);
   const [dashboard, setDashboard] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -232,7 +231,6 @@ export default function ProcurementView({
       if (mapped?.sub3) setStep3Sub(mapped.sub3);
       if (mapped?.sub4) setStep4Sub(mapped.sub4);
       if (mapped?.sub9) setStep9Sub(mapped.sub9);
-      setMenuCollapsed(false);
       if (["step1", "step2", "step3", "step4", "step9"].includes(targetTab)) {
         setMenuLevel("step");
       } else {
@@ -331,7 +329,6 @@ export default function ProcurementView({
 
   function handleSelectRootStep(stepId) {
     setActiveTab(stepId);
-    setMenuCollapsed(false);
     if (subMenuConfig[stepId] && subMenuConfig[stepId].items.length > 0) {
       setMenuLevel("step");
     } else {
@@ -441,94 +438,67 @@ export default function ProcurementView({
         )}
 
       <div className="proc-tabs-header" style={{ marginBottom: 18 }}>
-        {menuCollapsed ? (
-          <div className="proc-launcher-collapsed-bar" id="procNavTabsList">
-            <span style={{ fontSize: 13.5, fontWeight: 700, color: "#0f172a" }}>
-              Procurement &rarr; {activeStepObj?.label || "Workspace"}
-              {currentSubMenu && currentSubMenu.items.find((s) => s.id === currentSubMenu.activeId)
-                ? ` / ${currentSubMenu.items.find((s) => s.id === currentSubMenu.activeId).label}`
-                : ""}
-            </span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setMenuCollapsed(false)}
-            >
-              Open Menu
-            </button>
-          </div>
-        ) : (
-          <div className="proc-launcher-card" id="procNavTabsList">
-            <div className="proc-launcher-header">
-              <h3 className="proc-launcher-title">
-                {showingStepLevel ? (activeStepObj?.label || "Procurement") : "Procurement"}
-              </h3>
+        <div className="proc-launcher-card" id="procNavTabsList">
+          <div className="proc-launcher-header">
+            <h3 className="proc-launcher-title">
+              {showingStepLevel ? (activeStepObj?.label || "Procurement") : "Procurement"}
+            </h3>
+            {showingStepLevel && (
               <div className="proc-launcher-actions">
-                {showingStepLevel && (
-                  <button
-                    type="button"
-                    className="proc-btn-back"
-                    id="btnProcLauncherBack"
-                    onClick={() => setMenuLevel("root")}
-                  >
-                    BACK
-                  </button>
-                )}
                 <button
                   type="button"
-                  className="proc-btn-close"
-                  id="btnProcLauncherClose"
-                  title="Collapse menu"
-                  onClick={() => setMenuCollapsed(true)}
+                  className="proc-btn-back"
+                  id="btnProcLauncherBack"
+                  onClick={() => setMenuLevel("root")}
                 >
-                  &#10005;
+                  BACK
                 </button>
-              </div>
-            </div>
-            <div className="proc-launcher-divider" />
-            {!showingStepLevel ? (
-              <div className="proc-tile-grid">
-                {visibleTabs.map((t) => {
-                  const cnt = badgeMap[t.id] || 0;
-                  const isActive = activeTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`proc-tile-btn ${isActive ? "active" : ""}`}
-                      onClick={() => handleSelectRootStep(t.id)}
-                    >
-                      <span className="proc-tile-icon">
-                        <TileIcon type={t.icon} />
-                      </span>
-                      <span className="proc-tile-label">{t.label}</span>
-                      {cnt > 0 && <span className="proc-tile-badge">{cnt}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="proc-tile-grid">
-                {currentSubMenu.items.map((s) => {
-                  const isActive = currentSubMenu.activeId === s.id;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={`proc-tile-btn ${isActive ? "active" : ""}`}
-                      onClick={() => currentSubMenu.onSelect(s.id)}
-                    >
-                      <span className="proc-tile-icon">
-                        <TileIcon type={s.icon} />
-                      </span>
-                      <span className="proc-tile-label">{s.label}</span>
-                    </button>
-                  );
-                })}
               </div>
             )}
           </div>
-        )}
+          <div className="proc-launcher-divider" />
+          {!showingStepLevel ? (
+            <div className="proc-tile-grid">
+              {visibleTabs.map((t) => {
+                const cnt = badgeMap[t.id] || 0;
+                const isActive = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`proc-tile-btn ${isActive ? "active" : ""}`}
+                    onClick={() => handleSelectRootStep(t.id)}
+                  >
+                    <span className="proc-tile-icon">
+                      <TileIcon type={t.icon} />
+                    </span>
+                    <span className="proc-tile-label">{t.label}</span>
+                    {cnt > 0 && <span className="proc-tile-badge">{cnt}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="proc-tile-grid">
+              {currentSubMenu.items.map((s) => {
+                const isActive = currentSubMenu.activeId === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`proc-tile-btn ${isActive ? "active" : ""}`}
+                    onClick={() => currentSubMenu.onSelect(s.id)}
+                  >
+                    <span className="proc-tile-icon">
+                      <TileIcon type={s.icon} />
+                    </span>
+                    <span className="proc-tile-label">{s.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       <div id="procWorkspaceHost">
