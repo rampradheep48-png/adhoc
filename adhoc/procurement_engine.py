@@ -526,11 +526,11 @@ def perform_three_way_match(invoice_id: int, actor_user) -> ProcurementInvoice:
 def execute_step_1_create_requisition(data: dict, user) -> PurchaseRequisition:
     explicit_id = data.get("requisition_id")
     items_list = data.get("items") or []
-    total_cost = Decimal(str(data.get("estimated_total_cost") or 0))
+    total_cost = max(Decimal("0.00"), Decimal(str(data.get("estimated_total_cost") or 0)))
     if items_list and total_cost == 0:
         for it in items_list:
-            q = int(it.get("quantity", 1))
-            up = Decimal(str(it.get("estimated_unit_price", 0)))
+            q = max(1, int(it.get("quantity", 1) or 1))
+            up = max(Decimal("0.00"), Decimal(str(it.get("estimated_unit_price", 0) or 0)))
             total_cost += q * up
 
     req = None
@@ -558,8 +558,8 @@ def execute_step_1_create_requisition(data: dict, user) -> PurchaseRequisition:
                     current_step=1 if data.get("save_as_draft") else 2,
                 )
                 for it in items_list:
-                    q = int(it.get("quantity", 1))
-                    up = Decimal(str(it.get("estimated_unit_price", 0)))
+                    q = max(1, int(it.get("quantity", 1) or 1))
+                    up = max(Decimal("0.00"), Decimal(str(it.get("estimated_unit_price", 0) or 0)))
                     RequisitionItem.objects.create(
                         requisition=req,
                         item_name=it.get("item_name", req.title),

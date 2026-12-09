@@ -1,4 +1,5 @@
 import os
+import datetime
 import django
 from decimal import Decimal
 
@@ -76,7 +77,7 @@ def run_tests():
     assert officers_res.status_code == 200
     officers = officers_res.json()["officers"]
     assert len(officers) >= 1
-    target_officer = officers[0]
+    target_officer = next((o for o in officers if o.get("username") == "procofficer"), officers[0])
     print(f"6. Officers List OK: {len(officers)} officers available. Selected: {target_officer['name']}")
 
     # 7. Procurement Head Assigns Officer to PR-2026-0101
@@ -85,7 +86,7 @@ def run_tests():
         "officer_id": target_officer["id"],
         "priority": "Urgent",
         "instructions": "Invite top enterprise OEM hardware suppliers. Negotiate for 36-month on-site SLA.",
-        "expected_completion_date": "2026-12-10",
+        "expected_completion_date": str(datetime.date.today() + datetime.timedelta(days=7)),
     }, content_type="application/json")
     assert assign_res.status_code == 200, f"Assign failed: {assign_res.content}"
     pr1.refresh_from_db()
@@ -118,7 +119,7 @@ def run_tests():
         "warranty_requirements": "36 Months Comprehensive On-site OEM Warranty",
         "delivery_terms": "DDP Destination with unloading & physical verification",
         "payment_terms_requested": "Net 30 Days after installation & acceptance",
-        "submission_deadline": "2026-12-08",
+        "submission_deadline": str(datetime.date.today() + datetime.timedelta(days=5)),
         "technical_requirements": "Redundant Titanium PSUs, 10GbE dual NICs, IPMI 2.0 remote BMC",
         "additional_instructions": "Specify GST rates, shipping charges, and exact delivery lead times in days.",
         "vendor_ids": [v1.id, v2.id],

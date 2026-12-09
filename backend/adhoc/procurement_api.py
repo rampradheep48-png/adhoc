@@ -3820,7 +3820,7 @@ def api_procurement_vendors(request):
 
 
 @csrf_exempt
-@role_required("ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "PROCUREMENT_OFFICER")
+@role_required("ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT")
 def api_procurement_audit_logs(request):
     role = get_user_role(request.user)
     req_id = request.GET.get("req_id")
