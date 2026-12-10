@@ -82,10 +82,159 @@ const STEP9_SUBTABS = [
   { id: "users", label: "Users & Roles", icon: "queue", roles: ["ADMIN"] },
 ];
 
+const SUBTAB_MAP = {
+  step1: STEP1_SUBTABS,
+  step2: STEP2_SUBTABS,
+  step3: STEP3_SUBTABS,
+  step4: STEP4_SUBTABS,
+  step9: STEP9_SUBTABS,
+};
+
 function parseProcurementHash(hashStr) {
   const m = (hashStr || "").match(/^#procurement\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/i);
   if (!m) return null;
   return { stepId: m[1].toLowerCase(), subId: m[2] ? m[2].toLowerCase() : null };
+}
+
+export function ProcurementPopupModal({
+  open,
+  currentUser,
+  initialStep = null,
+  dashboard = null,
+  onClose,
+  onSelectScreen,
+}) {
+  const role = getRoleCode(currentUser);
+  const visibleTabs = useMemo(
+    () => PROCUREMENT_TABS.filter((t) => t.roles.includes(role)),
+    [role]
+  );
+  const [popupStep, setPopupStep] = useState(initialStep);
+
+  useEffect(() => {
+    if (open) {
+      setPopupStep(initialStep || null);
+    }
+  }, [open, initialStep]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!open || role === "ADMIN_LITE" || role === "ANONYMOUS") return null;
+
+  const k = (dashboard && dashboard.kpis) || {};
+  const badgeMap = {
+    step2: (k.pending_hod_pr || 0) + (k.unassigned_prs || 0) + (k.pending_procurement_approval || 0) + (k.pending_final_hod || 0),
+    step3: (k.pending_tech_eval || 0) + (k.pending_comm_eval || 0) + (k.pending_cs || 0),
+    step7: k.pending_invoices || 0,
+  };
+
+  const activePopupStepObj = popupStep ? visibleTabs.find((t) => t.id === popupStep) || null : null;
+  const stepSubItems = popupStep && SUBTAB_MAP[popupStep]
+    ? SUBTAB_MAP[popupStep].filter((s) => s.roles.includes(role))
+    : [];
+  const showingSubLevel = Boolean(popupStep && stepSubItems.length > 0);
+
+  function handleStepClick(stepId) {
+    const subs = SUBTAB_MAP[stepId] ? SUBTAB_MAP[stepId].filter((s) => s.roles.includes(role)) : [];
+    if (subs.length > 0) {
+      setPopupStep(stepId);
+    } else {
+      onSelectScreen(stepId, null);
+    }
+  }
+
+  return (
+    <div
+      className="proc-popup-backdrop"
+      id="procPopupBackdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="proc-popup-modal" role="dialog" aria-modal="true" aria-label="Procurement Navigation">
+        <div className="proc-launcher-header">
+          <h3 className="proc-launcher-title">
+            {showingSubLevel ? (activePopupStepObj?.label || "Procurement") : "Procurement"}
+          </h3>
+          <div className="proc-launcher-actions">
+            {showingSubLevel && (
+              <button
+                type="button"
+                className="proc-btn-back"
+                id="btnProcPopupBack"
+                title="Go back"
+                aria-label="Go back"
+                onClick={() => setPopupStep(null)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="18"
+                  height="18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
+                </svg>
+              </button>
+            )}
+            <button
+              type="button"
+              className="proc-btn-close"
+              id="btnProcPopupClose"
+              title="Close popup"
+              aria-label="Close popup"
+              onClick={onClose}
+            >
+              &#10005;
+            </button>
+          </div>
+        </div>
+        <div className="proc-launcher-divider" />
+        {!showingSubLevel ? (
+          <div className="proc-tile-grid">
+            {visibleTabs.map((t) => {
+              const cnt = badgeMap[t.id] || 0;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="proc-tile-btn"
+                  onClick={() => handleStepClick(t.id)}
+                >
+                  <span className="proc-tile-label">{t.label}</span>
+                  {cnt > 0 && <span className="proc-tile-badge">{cnt}</span>}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="proc-tile-grid">
+            {stepSubItems.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="proc-tile-btn"
+                onClick={() => onSelectScreen(popupStep, s.id)}
+              >
+                <span className="proc-tile-label">{s.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function ProcurementView({
@@ -95,6 +244,8 @@ export default function ProcurementView({
   onClearRequestedTab,
   refreshTrigger,
   onRefreshNotifs,
+  onOpenProcPopup,
+  onDashboardLoaded,
   showToast,
 }) {
   const role = getRoleCode(currentUser);
@@ -114,7 +265,6 @@ export default function ProcurementView({
   const [step3Sub, setStep3Sub] = useState("rfq");
   const [step4Sub, setStep4Sub] = useState("ordered-products");
   const [step9Sub, setStep9Sub] = useState("report");
-  const [dashboard, setDashboard] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   // Shared PR Modals
@@ -152,20 +302,17 @@ export default function ProcurementView({
 
   useEffect(() => {
     if (!requestedTab) return;
-    const mapped = LEGACY_TAB_MAP[requestedTab];
-    const targetTab = mapped ? mapped.tab : requestedTab;
+    const [reqKey, explicitSub] = requestedTab.includes(":") ? requestedTab.split(":") : [requestedTab, null];
+    const mapped = LEGACY_TAB_MAP[reqKey];
+    const targetTab = mapped ? mapped.tab : reqKey;
     if (visibleTabs.some((t) => t.id === targetTab)) {
       setSelectedStep(targetTab);
-      const subTarget = mapped?.sub1 || mapped?.sub2 || mapped?.sub3 || mapped?.sub4 || mapped?.sub9 || null;
-      if (mapped?.sub1) setStep1Sub(mapped.sub1);
-      if (mapped?.sub2) setStep2Sub(mapped.sub2);
-      if (mapped?.sub3) setStep3Sub(mapped.sub3);
-      if (mapped?.sub4) setStep4Sub(mapped.sub4);
-      if (mapped?.sub9) setStep9Sub(mapped.sub9);
+      const subTarget = explicitSub || mapped?.sub1 || mapped?.sub2 || mapped?.sub3 || mapped?.sub4 || mapped?.sub9 || null;
+      if (subTarget) applySubSelection(targetTab, subTarget);
       window.location.hash = subTarget ? `procurement/${targetTab}/${subTarget}` : `procurement/${targetTab}`;
       onClearRequestedTab();
     }
-  }, [requestedTab, visibleTabs, onClearRequestedTab]);
+  }, [requestedTab, visibleTabs, applySubSelection, onClearRequestedTab]);
 
   useEffect(() => {
     if (selectedStep && !visibleTabs.some((t) => t.id === selectedStep)) {
@@ -196,12 +343,14 @@ export default function ProcurementView({
 
   const refreshNotifsRef = React.useRef(onRefreshNotifs);
   refreshNotifsRef.current = onRefreshNotifs;
+  const onDashLoadedRef = React.useRef(onDashboardLoaded);
+  onDashLoadedRef.current = onDashboardLoaded;
 
   const reloadAll = useCallback(async () => {
     if (role === "ADMIN_LITE" || role === "ANONYMOUS") return;
     try {
       const dash = await apiFetch("/api/procurement/dashboard/");
-      setDashboard(dash);
+      if (onDashLoadedRef.current) onDashLoadedRef.current(dash);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -235,13 +384,6 @@ export default function ProcurementView({
 
   if (!active) return null;
 
-  const k = (dashboard && dashboard.kpis) || {};
-  const badgeMap = {
-    step2: (k.pending_hod_pr || 0) + (k.unassigned_prs || 0) + (k.pending_procurement_approval || 0) + (k.pending_final_hod || 0),
-    step3: (k.pending_tech_eval || 0) + (k.pending_comm_eval || 0) + (k.pending_cs || 0),
-    step7: k.pending_invoices || 0,
-  };
-
   const subMenuConfig = {
     step1: { items: visibleStep1, activeId: step1Sub, onSelect: setStep1Sub },
     step2: { items: visibleStep2, activeId: step2Sub, onSelect: setStep2Sub },
@@ -252,6 +394,7 @@ export default function ProcurementView({
   const activeStepObj = selectedStep ? visibleTabs.find((t) => t.id === selectedStep) || null : null;
   const currentSubMenu = selectedStep ? subMenuConfig[selectedStep] || null : null;
   const hasSubMenu = Boolean(currentSubMenu && currentSubMenu.items.length > 0);
+  const currentSubObj = hasSubMenu ? currentSubMenu.items.find((s) => s.id === currentSubMenu.activeId) || null : null;
 
   function openStepPage(stepId) {
     if (!visibleTabs.some((t) => t.id === stepId)) return;
@@ -266,25 +409,16 @@ export default function ProcurementView({
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function selectSubPage(stepId, subId, setter) {
-    setter(subId);
-    window.location.hash = `procurement/${stepId}/${subId}`;
-  }
-
-  function goBackToLauncher() {
-    setSelectedStep(null);
-    window.location.hash = "procurement";
-  }
-
   return (
     <main className="main-content screen-view active" id="viewProcurement" style={{ display: "block" }}>
-      <div className="proc-tabs-header" style={{ marginBottom: 18 }}>
-        <div className="proc-launcher-card" id="procNavTabsList">
-          <div className="proc-launcher-header">
-            <h3 className="proc-launcher-title">
-              {selectedStep ? (activeStepObj?.label || "Procurement") : "Procurement"}
-            </h3>
-            {selectedStep && (
+      {selectedStep ? (
+        <div className="proc-tabs-header" style={{ marginBottom: 18 }}>
+          <div className="proc-launcher-card" id="procNavTabsList">
+            <div className="proc-launcher-header">
+              <h3 className="proc-launcher-title">
+                {activeStepObj?.label || "Procurement"}
+                {currentSubObj ? ` \u2014 ${currentSubObj.label}` : ""}
+              </h3>
               <div className="proc-launcher-actions">
                 <button
                   type="button"
@@ -292,7 +426,14 @@ export default function ProcurementView({
                   id="btnProcLauncherBack"
                   title="Go back"
                   aria-label="Go back"
-                  onClick={goBackToLauncher}
+                  onClick={() => {
+                    if (onOpenProcPopup) {
+                      onOpenProcPopup(hasSubMenu ? selectedStep : null);
+                    } else {
+                      setSelectedStep(null);
+                      window.location.hash = "procurement";
+                    }
+                  }}
                 >
                   <svg
                     viewBox="0 0 24 24"
@@ -309,47 +450,28 @@ export default function ProcurementView({
                   </svg>
                 </button>
               </div>
-            )}
-          </div>
-          {(!selectedStep || hasSubMenu) && <div className="proc-launcher-divider" />}
-          {!selectedStep ? (
-            <div className="proc-tile-grid">
-              {visibleTabs.map((t) => {
-                const cnt = badgeMap[t.id] || 0;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className="proc-tile-btn"
-                    onClick={() => openStepPage(t.id)}
-                  >
-                    <span className="proc-tile-label">{t.label}</span>
-                    {cnt > 0 && <span className="proc-tile-badge">{cnt}</span>}
-                  </button>
-                );
-              })}
             </div>
-          ) : (
-            hasSubMenu && (
-              <div className="proc-tile-grid">
-                {currentSubMenu.items.map((s) => {
-                  const isActive = currentSubMenu.activeId === s.id;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={`proc-tile-btn ${isActive ? "active" : ""}`}
-                      onClick={() => selectSubPage(selectedStep, s.id, currentSubMenu.onSelect)}
-                    >
-                      <span className="proc-tile-label">{s.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )
-          )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="proc-tabs-header" style={{ marginBottom: 18 }}>
+          <div className="proc-launcher-card" id="procNavTabsList">
+            <div className="proc-launcher-header">
+              <h3 className="proc-launcher-title">Procurement</h3>
+              <div className="proc-launcher-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  id="btnOpenProcMenuCard"
+                  onClick={() => onOpenProcPopup && onOpenProcPopup(null)}
+                >
+                  Open Procurement Menu
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {selectedStep && (
       <div id="procWorkspaceHost">

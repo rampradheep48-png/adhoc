@@ -9,7 +9,7 @@ import VendorMasterView from "./components/VendorMasterView";
 import DashboardView from "./components/DashboardView";
 import PurchaseView from "./components/PurchaseView";
 import AccountingView from "./components/AccountingView";
-import ProcurementView, { PROCUREMENT_TABS } from "./components/ProcurementView";
+import ProcurementView, { PROCUREMENT_TABS, ProcurementPopupModal } from "./components/ProcurementView";
 
 const HASH_MAP = {
   dashboard: "dashboard",
@@ -32,6 +32,9 @@ export default function App() {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [requestedProcTab, setRequestedProcTab] = useState(null);
+  const [procPopupOpen, setProcPopupOpen] = useState(false);
+  const [procPopupStep, setProcPopupStep] = useState(null);
+  const [procDashboard, setProcDashboard] = useState(null);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
 
@@ -105,14 +108,49 @@ export default function App() {
     [showToast]
   );
 
+  const openProcPopup = useCallback(
+    async (initialStep = null, userOverride = null) => {
+      const u = userOverride || currentUserRef.current;
+      const rCode = getRoleCode(u);
+      if (rCode === "ADMIN_LITE" || u?.role === "admin_lite") {
+        showToast(
+          "Access Denied: Full Procurement Management is blocked for Admin Lite accounts. Admin Lite only accesses Employee Master, Purchase, and Accounting.",
+          "error"
+        );
+        return;
+      }
+      if (rCode === "ANONYMOUS") return;
+      setProcPopupStep(initialStep || null);
+      setProcPopupOpen(true);
+      try {
+        const dash = await apiFetch("/api/procurement/dashboard/");
+        setProcDashboard(dash);
+      } catch (e) {}
+    },
+    [showToast]
+  );
+
+  const handleSelectProcScreen = useCallback(
+    (stepId, subId = null) => {
+      setProcPopupOpen(false);
+      setRequestedProcTab(subId ? `${stepId}:${subId}` : stepId);
+      window.location.hash = subId ? `procurement/${stepId}/${subId}` : `procurement/${stepId}`;
+      switchView("procurement");
+    },
+    [switchView]
+  );
+
   const handleAuthenticatedUser = useCallback(
     (user) => {
       setCurrentUser(user);
       setShowLogin(false);
       const rCode = getRoleCode(user);
       const hash = window.location.hash;
-      if ((hash === "#procurement" || hash.startsWith("#procurement/") || hash === "#purchase-order") && rCode !== "ADMIN_LITE") {
+      if (hash.startsWith("#procurement/") && rCode !== "ADMIN_LITE") {
         switchView("procurement", user);
+      } else if ((hash === "#procurement" || hash === "#purchase-order") && rCode !== "ADMIN_LITE") {
+        switchView("procurement", user);
+        openProcPopup(null, user);
       } else if (hash === "#accounting" && ["ADMIN", "ADMIN_LITE", "ACCOUNTANT", "FINANCE"].includes(rCode)) {
         switchView("accounting", user);
       } else if (hash === "#employees" && ["ADMIN", "ADMIN_LITE"].includes(rCode)) {
@@ -123,12 +161,13 @@ export default function App() {
         switchView("po", user);
       } else if (!["ADMIN", "ADMIN_LITE"].includes(rCode)) {
         switchView("procurement", user);
+        openProcPopup(null, user);
       } else {
         switchView("dashboard", user);
       }
       loadNotifications(user);
     },
-    [switchView, loadNotifications]
+    [switchView, loadNotifications, openProcPopup]
   );
 
   const handleAuthRef = useRef(handleAuthenticatedUser);
@@ -178,6 +217,7 @@ export default function App() {
     } catch (err) {
       console.warn("Logout error:", err);
     }
+    setProcPopupOpen(false);
     setCurrentUser(null);
     setShowLogin(true);
   }
@@ -211,6 +251,7 @@ export default function App() {
     const allowed = PROCUREMENT_TABS.some(
       (t) => t.id === scr && t.roles.includes(rCode)
     );
+    setProcPopupOpen(false);
     if (allowed) setRequestedProcTab(scr);
     switchView("procurement");
     loadNotifications();
@@ -242,11 +283,14 @@ export default function App() {
         <Sidebar
           currentView={currentView}
           onSwitchView={(target) => {
+            setProcPopupOpen(false);
             if (target === "procurement" && window.location.hash.startsWith("#procurement/")) {
               window.location.hash = "procurement";
             }
             switchView(target);
           }}
+          onOpenProcPopup={(stepId = null) => openProcPopup(stepId)}
+          procPopupOpen={procPopupOpen}
           currentUser={currentUser}
           onLogout={handleLogout}
           showToast={showToast}
@@ -308,10 +352,21 @@ export default function App() {
             onClearRequestedTab={() => setRequestedProcTab(null)}
             refreshTrigger={refreshTrigger}
             onRefreshNotifs={loadNotifications}
+            onOpenProcPopup={(stepId = null) => openProcPopup(stepId)}
+            onDashboardLoaded={setProcDashboard}
             showToast={showToast}
           />
         </div>
       </div>
+
+      <ProcurementPopupModal
+        open={procPopupOpen}
+        currentUser={currentUser}
+        initialStep={procPopupStep}
+        dashboard={procDashboard}
+        onClose={() => setProcPopupOpen(false)}
+        onSelectScreen={handleSelectProcScreen}
+      />
 
       <ToastContainer toasts={toasts} />
     </>

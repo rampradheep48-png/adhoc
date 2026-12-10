@@ -1,7 +1,15 @@
 import React from "react";
 import { ROLE_LABELS, getRoleCode } from "../utils/api";
 
-export default function Sidebar({ currentView, onSwitchView, currentUser, onLogout, showToast }) {
+export default function Sidebar({
+  currentView,
+  onSwitchView,
+  currentUser,
+  onLogout,
+  showToast,
+  onOpenProcPopup,
+  procPopupOpen = false,
+}) {
   const roleCode = getRoleCode(currentUser);
   const isAdminLite = roleCode === "ADMIN_LITE";
   const isAdmin = roleCode === "ADMIN";
@@ -20,6 +28,10 @@ export default function Sidebar({ currentView, onSwitchView, currentUser, onLogo
         "Access Denied: Procurement Management requires an authorized Procurement role or Admin.",
         "error"
       );
+      return;
+    }
+    if (onOpenProcPopup) {
+      onOpenProcPopup(null);
       return;
     }
     onSwitchView("procurement");
@@ -127,7 +139,7 @@ export default function Sidebar({ currentView, onSwitchView, currentUser, onLogo
         {!isAdminLite && (
           <button
             type="button"
-            className={`nav-link-btn ${currentView === "procurement" ? "active" : ""}`}
+            className={`nav-link-btn ${currentView === "procurement" || procPopupOpen ? "active" : ""}`}
             id="navProcurementBtn"
             title={isAdmin ? "Full Enterprise Procurement Access" : "Role-Scoped Procurement Workspace"}
             onClick={handleProcurementClick}
