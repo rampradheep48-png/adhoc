@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.http import JsonResponse, HttpResponse, HttpResponseNotAllowed, FileResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.db import IntegrityError, transaction
-from django.db.models import Q, Sum, Count
+from django.db.models import Prefetch, Q, Sum, Count
 from django.contrib.auth.models import User
 from django.utils import timezone
 
@@ -337,7 +337,7 @@ def serialize_quotation(q: VendorQuotation) -> dict:
                 "corrected_by": (ch.corrected_by.get_full_name() or ch.corrected_by.username) if ch.corrected_by else "Accountant",
                 "corrected_at": ch.corrected_at.strftime("%Y-%m-%d %H:%M"),
             }
-            for ch in q.correction_history.all()[:10]
+            for ch in list(q.correction_history.all())[:10]
         ],
     }
 
@@ -346,7 +346,7 @@ def serialize_rfq(rfq: RFQ) -> dict:
     if not rfq:
         return None
     invited = []
-    for iv in rfq.invited_vendors.all().select_related("vendor"):
+    for iv in rfq.invited_vendors.all():
         invited.append({
             "id": iv.id,
             "vendor_id": iv.vendor.id,
@@ -361,7 +361,7 @@ def serialize_rfq(rfq: RFQ) -> dict:
             "dispatched_at": iv.dispatched_at.strftime("%Y-%m-%d %H:%M") if iv.dispatched_at else None,
             "response_status": iv.response_status,
         })
-    quotes = [serialize_quotation(q) for q in rfq.quotations.all().select_related("vendor")]
+    quotes = [serialize_quotation(q) for q in rfq.quotations.all()]
     req = rfq.requisition
     items = [
         {
@@ -434,7 +434,7 @@ def serialize_cs(cs: ComparativeStatement) -> dict:
         return None
     req = cs.requisition
     rfq = cs.rfq
-    quotes = [serialize_quotation(q) for q in rfq.quotations.select_related("vendor").all()]
+    quotes = [serialize_quotation(q) for q in rfq.quotations.all()]
     return {
         "id": cs.id,
         "cs_number": cs.cs_number,
@@ -529,7 +529,7 @@ def serialize_proc_po(po: ProcurementPO) -> dict:
             for it in req.items.all()
         ]
     ordered_qty = sum(i["quantity"] for i in items) or 1
-    received_accepted_qty = sum(g.accepted_quantity for g in po.grns.filter(stock_updated=True))
+    received_accepted_qty = sum(g.accepted_quantity for g in po.grns.all() if g.stock_updated)
     paid_amt = sum((p.amount_paid for p in po.proc_payments.all()), Decimal("0.00"))
     balance_due = max(Decimal("0.00"), (po.total_amount or Decimal("0.00")) - paid_amt)
     if paid_amt >= (po.total_amount or Decimal("0.00")) and (po.total_amount or Decimal("0.00")) > 0:
@@ -771,6 +771,17 @@ def serialize_requisition_summary(req: PurchaseRequisition) -> dict:
     }
 
 
+def serialize_requisition_queue_card(req: PurchaseRequisition) -> dict:
+    """Lightweight detail serializer for queue list views (avoids loading full GRNs/invoices/audit logs)."""
+    data = serialize_requisition_summary(req)
+    data["reason_for_purchase"] = req.reason_for_purchase
+    data["business_justification"] = req.business_justification
+    data["justification"] = req.business_justification
+    data["specification_notes"] = req.specification_notes
+    data["specifications"] = req.specification_notes
+    return data
+
+
 def serialize_requisition_detail(req: PurchaseRequisition) -> dict:
     data = serialize_requisition_summary(req)
     data["reason_for_purchase"] = req.reason_for_purchase
@@ -778,24 +789,6 @@ def serialize_requisition_detail(req: PurchaseRequisition) -> dict:
     data["justification"] = req.business_justification
     data["specification_notes"] = req.specification_notes
     data["specifications"] = req.specification_notes
-
-    data["items"] = [
-        {
-            "id": it.id,
-            "item_name": it.item_name,
-            "product_name": it.item_name,
-            "category": it.category,
-            "quantity": it.quantity,
-            "unit_measure": it.unit_measure,
-            "estimated_unit_price": float(it.estimated_unit_price),
-            "estimated_unit_price_formatted": format_inr(it.estimated_unit_price),
-            "estimated_total": float(it.estimated_total),
-            "estimated_subtotal": float(it.estimated_total),
-            "estimated_total_formatted": format_inr(it.estimated_total),
-            "specifications": it.specifications,
-        }
-        for it in req.items.all()
-    ]
 
     if hasattr(req, "dept_approval"):
         da = req.dept_approval
@@ -1012,6 +1005,36 @@ def api_procurement_flowchart_data(request):
 
 
 # -----------------------------------------------------------------------------
+def _quote_prefetch():
+    return Prefetch(
+        "quotations",
+        queryset=VendorQuotation.objects.select_related(
+            "vendor",
+            "rfq",
+            "rfq__requisition",
+            "technical_evaluation",
+            "technical_evaluation__evaluated_by",
+            "commercial_evaluation",
+            "commercial_evaluation__evaluated_by",
+        ).prefetch_related("correction_history", "correction_history__corrected_by"),
+    )
+
+
+def _rfq_quote_prefetch():
+    return Prefetch(
+        "rfq__quotations",
+        queryset=VendorQuotation.objects.select_related(
+            "vendor",
+            "rfq",
+            "rfq__requisition",
+            "technical_evaluation",
+            "technical_evaluation__evaluated_by",
+            "commercial_evaluation",
+            "commercial_evaluation__evaluated_by",
+        ).prefetch_related("correction_history", "correction_history__corrected_by"),
+    )
+
+
 # MODULE 1: PURCHASE REQUISITIONS (CRUD, DRAFT, SUBMIT, PDF, PAGINATION)
 # -----------------------------------------------------------------------------
 @csrf_exempt
@@ -1029,7 +1052,9 @@ def api_procurement_requisitions(request):
         except (ValueError, TypeError):
             page, page_size = 1, 20
 
-        qs = PurchaseRequisition.objects.select_related("selected_vendor", "assigned_officer", "requester_user").prefetch_related("items").all().order_by("-id")
+        qs = PurchaseRequisition.objects.select_related(
+            "selected_vendor", "assigned_officer", "requester_user", "hod_user", "final_hod_user", "procurement_po"
+        ).prefetch_related("items").all().order_by("-id")
 
         # Role scoping
         if role == "PROCUREMENT_OFFICER":
@@ -1707,7 +1732,9 @@ def api_rfqs_list_create(request):
     role = get_user_role(request.user)
     if request.method == "GET":
         req_id = request.GET.get("requisition_id")
-        qs = RFQ.objects.all().select_related("requisition", "created_by").prefetch_related("invited_vendors__vendor", "quotations__vendor", "requisition__items").order_by("-id")
+        qs = RFQ.objects.all().select_related("requisition", "created_by").prefetch_related(
+            "invited_vendors__vendor", _quote_prefetch(), "requisition__items"
+        ).order_by("-id")
         if role == "PROCUREMENT_OFFICER":
             qs = qs.filter(requisition__assigned_officer=request.user)
         if req_id:
@@ -2112,7 +2139,12 @@ def api_technical_eval_queue(request):
     role = get_user_role(request.user)
     qs = PurchaseRequisition.objects.filter(
         rfqs__quotations__isnull=False
-    ).distinct().select_related("assigned_officer", "requester_user").order_by("-id")
+    ).distinct().select_related(
+        "selected_vendor", "assigned_officer", "requester_user", "hod_user", "final_hod_user", "procurement_po"
+    ).prefetch_related(
+        "items",
+        Prefetch("rfqs", queryset=RFQ.objects.select_related("requisition").prefetch_related(_quote_prefetch()).order_by("-id")),
+    ).order_by("-id")
 
     if role == "REQUESTER":
         qs = qs.filter(Q(requester_user=request.user) | Q(requester_name__iexact=request.user.get_full_name()))
@@ -2121,10 +2153,11 @@ def api_technical_eval_queue(request):
 
     items = []
     for r in qs:
-        rfq = r.rfqs.order_by("-id").first()
-        quotes = [serialize_quotation(q) for q in rfq.quotations.select_related("vendor").all()] if rfq else []
+        rfqs_list = list(r.rfqs.all())
+        rfq = rfqs_list[0] if rfqs_list else None
+        quotes = [serialize_quotation(q) for q in rfq.quotations.all()] if rfq else []
         items.append({
-            "requisition": serialize_requisition_detail(r),
+            "requisition": serialize_requisition_queue_card(r),
             "rfq_number": rfq.rfq_number if rfq else "",
             "quotations": quotes,
         })
@@ -2244,20 +2277,26 @@ def api_commercial_eval_queue(request):
     role = get_user_role(request.user)
     qs = PurchaseRequisition.objects.filter(
         rfqs__quotations__technical_status="Technically Accepted"
-    ).distinct().select_related("assigned_officer", "requester_user").order_by("-id")
+    ).distinct().select_related(
+        "selected_vendor", "assigned_officer", "requester_user", "hod_user", "final_hod_user", "procurement_po"
+    ).prefetch_related(
+        "items",
+        Prefetch("rfqs", queryset=RFQ.objects.select_related("requisition").prefetch_related(_quote_prefetch()).order_by("-id")),
+    ).order_by("-id")
 
     if role == "PROCUREMENT_OFFICER":
         qs = qs.filter(assigned_officer=request.user)
 
     items = []
     for r in qs:
-        rfq = r.rfqs.order_by("-id").first()
+        rfqs_list = list(r.rfqs.all())
+        rfq = rfqs_list[0] if rfqs_list else None
         # ONLY technically accepted quotations proceed to commercial evaluation!
         tech_accepted_quotes = [
-            serialize_quotation(q) for q in rfq.quotations.filter(technical_status="Technically Accepted").select_related("vendor")
+            serialize_quotation(q) for q in rfq.quotations.all() if q.technical_status == "Technically Accepted"
         ] if rfq else []
         items.append({
-            "requisition": serialize_requisition_detail(r),
+            "requisition": serialize_requisition_queue_card(r),
             "rfq_number": rfq.rfq_number if rfq else "",
             "quotations": tech_accepted_quotes,
         })
@@ -2372,8 +2411,12 @@ def api_submit_commercial_evaluation(request, pk):
 def api_comparative_statements_list(request):
     role = get_user_role(request.user)
     # Show both already-created CS and PRs ready for CS preparation
-    cs_qs = ComparativeStatement.objects.select_related("requisition", "rfq", "recommended_vendor", "lowest_landed_vendor").all().order_by("-prepared_at")
-    ready_qs = PurchaseRequisition.objects.filter(status="Comparative Statement Pending").order_by("-id")
+    cs_qs = ComparativeStatement.objects.select_related(
+        "requisition", "rfq", "recommended_vendor", "lowest_landed_vendor", "prepared_by", "procurement_head_user", "final_hod_user"
+    ).prefetch_related("requisition__items", _rfq_quote_prefetch()).all().order_by("-prepared_at")
+    ready_qs = PurchaseRequisition.objects.filter(status="Comparative Statement Pending").select_related(
+        "selected_vendor", "assigned_officer", "requester_user", "hod_user", "final_hod_user", "procurement_po"
+    ).prefetch_related("items").order_by("-id")
 
     if role == "PROCUREMENT_OFFICER":
         cs_qs = cs_qs.filter(requisition__assigned_officer=request.user)
@@ -2382,7 +2425,7 @@ def api_comparative_statements_list(request):
     return JsonResponse({
         "success": True,
         "comparative_statements": [serialize_cs(cs) for cs in cs_qs],
-        "ready_for_cs": [serialize_requisition_detail(r) for r in ready_qs],
+        "ready_for_cs": [serialize_requisition_queue_card(r) for r in ready_qs],
     })
 
 
@@ -2504,10 +2547,14 @@ def api_cs_pdf(request, pk):
 def api_procurement_approval_queue(request):
     pending_cs = ComparativeStatement.objects.filter(
         requisition__status="Procurement Approval Pending"
-    ).select_related("requisition", "rfq", "recommended_vendor", "lowest_landed_vendor").order_by("-prepared_at")
+    ).select_related(
+        "requisition", "rfq", "recommended_vendor", "lowest_landed_vendor", "prepared_by", "procurement_head_user", "final_hod_user"
+    ).prefetch_related("requisition__items", _rfq_quote_prefetch()).order_by("-prepared_at")
     history_cs = ComparativeStatement.objects.exclude(
         procurement_head_status="Pending"
-    ).select_related("requisition", "rfq", "recommended_vendor").order_by("-procurement_head_decided_at")[:30]
+    ).select_related(
+        "requisition", "rfq", "recommended_vendor", "lowest_landed_vendor", "prepared_by", "procurement_head_user", "final_hod_user"
+    ).prefetch_related("requisition__items", _rfq_quote_prefetch()).order_by("-procurement_head_decided_at")[:30]
 
     return JsonResponse({
         "success": True,
@@ -2597,11 +2644,15 @@ def api_final_hod_approval_queue(request):
     pending_cs = ComparativeStatement.objects.filter(
         requisition__status="Final HOD Approval Pending",
         procurement_head_status="Approved",
-    ).select_related("requisition", "rfq", "recommended_vendor", "lowest_landed_vendor").order_by("-procurement_head_decided_at")
+    ).select_related(
+        "requisition", "rfq", "recommended_vendor", "lowest_landed_vendor", "prepared_by", "procurement_head_user", "final_hod_user"
+    ).prefetch_related("requisition__items", _rfq_quote_prefetch()).order_by("-procurement_head_decided_at")
 
     history_cs = ComparativeStatement.objects.exclude(
         final_hod_status="Pending"
-    ).select_related("requisition", "rfq", "recommended_vendor").order_by("-final_hod_decided_at")
+    ).select_related(
+        "requisition", "rfq", "recommended_vendor", "lowest_landed_vendor", "prepared_by", "procurement_head_user", "final_hod_user"
+    ).prefetch_related("requisition__items", _rfq_quote_prefetch()).order_by("-final_hod_decided_at")
 
     dept_filter = (request.GET.get("dept") or "").strip()
     if dept_filter:
@@ -2697,12 +2748,14 @@ def api_proc_pos_list(request):
             "vendor",
             "approved_quotation",
             "created_by",
-        ).prefetch_related("po_items", "requisition__items", "grns").all().order_by("-id")
+        ).prefetch_related("po_items", "requisition__items", "grns", "proc_payments").all().order_by("-id")
         ready_prs = PurchaseRequisition.objects.filter(
             final_hod_approval_status="Approved", status="Ready for PO"
         ).filter(
             Q(procurement_po__isnull=True) | Q(procurement_po__status__in=["Draft", "Pending HOD Approval"])
-        ).select_related("selected_vendor", "requester_user", "final_hod_user").prefetch_related("items").order_by("-id")
+        ).select_related(
+            "selected_vendor", "requester_user", "assigned_officer", "hod_user", "final_hod_user", "procurement_po"
+        ).prefetch_related("items").order_by("-id")
 
         if role == "PROCUREMENT_OFFICER":
             pos = pos.filter(Q(requisition__assigned_officer=request.user) | Q(requisition__requester_user=request.user))
@@ -2728,7 +2781,7 @@ def api_proc_pos_list(request):
             "success": True,
             "next_po_number": next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4),
             "purchase_orders": [serialize_proc_po(p) for p in pos],
-            "ready_for_po": [serialize_requisition_detail(r) for r in ready_prs],
+            "ready_for_po": [serialize_requisition_queue_card(r) for r in ready_prs],
             "vendors": vendors_list,
             "officers": officers_list,
         })
@@ -3205,7 +3258,9 @@ def api_proc_grns_list_create(request):
     role = get_user_role(request.user)
     if request.method == "GET":
         grns = ProcurementGRN.objects.select_related("procurement_po__vendor", "requisition").prefetch_related("grn_items").all().order_by("-id")
-        issued_pos = ProcurementPO.objects.filter(status__in=["Issued", "Partially Fulfilled"]).select_related("vendor", "requisition").order_by("-id")
+        issued_pos = ProcurementPO.objects.filter(status__in=["Issued", "Partially Fulfilled"]).select_related(
+            "vendor", "requisition", "requisition__assigned_officer", "requisition__hod_user", "requisition__final_hod_user", "created_by"
+        ).prefetch_related("po_items", "requisition__items", "grns", "proc_payments").order_by("-id")
         if role == "PROCUREMENT_OFFICER":
             grns = grns.filter(requisition__assigned_officer=request.user)
             issued_pos = issued_pos.filter(requisition__assigned_officer=request.user)
@@ -3438,9 +3493,11 @@ def api_stock_inventory(request):
 def api_proc_invoices_list_create(request):
     role = get_user_role(request.user)
     if request.method == "GET":
-        invs = ProcurementInvoice.objects.select_related("procurement_po", "procurement_grn", "requisition", "vendor").prefetch_related("items").all().order_by("-id")
-        grns_ready = ProcurementGRN.objects.filter(stock_updated=True).select_related("procurement_po__vendor", "requisition").order_by("-id")
-        pos_list = ProcurementPO.objects.select_related("vendor", "requisition").all().order_by("-id")
+        invs = ProcurementInvoice.objects.select_related("procurement_po", "procurement_grn", "requisition", "vendor", "verified_by").prefetch_related("items").all().order_by("-id")
+        grns_ready = ProcurementGRN.objects.filter(stock_updated=True).select_related("procurement_po__vendor", "requisition").prefetch_related("grn_items").order_by("-id")
+        pos_list = ProcurementPO.objects.select_related(
+            "vendor", "requisition", "requisition__assigned_officer", "requisition__hod_user", "requisition__final_hod_user", "created_by"
+        ).prefetch_related("po_items", "requisition__items", "grns", "proc_payments").all().order_by("-id")
         if role == "PROCUREMENT_OFFICER":
             invs = invs.filter(requisition__assigned_officer=request.user)
             grns_ready = grns_ready.filter(requisition__assigned_officer=request.user)
