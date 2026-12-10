@@ -461,7 +461,9 @@ export default function ProcRequisitionsTab({
   controlledSubView,
   hideSubnav = false,
 }) {
-  const [subView, setSubView] = useState("pr-list");
+  const canReviseRole = ["ADMIN", "REQUESTER"].includes(role);
+  const canUseDirectForm = ["ADMIN", "REQUESTER"].includes(role);
+  const [subView, setSubView] = useState(() => (canUseDirectForm ? "po-form" : "pr-list"));
   const activeSubView = controlledSubView || subView;
   const [reqs, setReqs] = useState([]);
   const [searchQ, setSearchQ] = useState("");
@@ -496,21 +498,11 @@ export default function ProcRequisitionsTab({
     }
   }
 
-  const canReviseRole = ["ADMIN", "REQUESTER"].includes(role);
-  const canUseDirectForm = ["ADMIN", "REQUESTER"].includes(role);
-
   return (
     <>
       {!hideSubnav && (
       <div className="purchase-subnav-container" style={{ marginBottom: 16 }}>
         <div className="purchase-subnav-buttons">
-          <button
-            type="button"
-            className={`btn-purchase-sub ${activeSubView === "pr-list" ? "active" : ""}`}
-            onClick={() => setSubView("pr-list")}
-          >
-            <span>Purchase Requisitions ({reqs.length})</span>
-          </button>
           {canUseDirectForm && (
             <button
               type="button"
@@ -520,6 +512,13 @@ export default function ProcRequisitionsTab({
               <span>Purchase Request Form &amp; Line Items</span>
             </button>
           )}
+          <button
+            type="button"
+            className={`btn-purchase-sub ${activeSubView === "pr-list" ? "active" : ""}`}
+            onClick={() => setSubView("pr-list")}
+          >
+            <span>Purchase Requisitions ({reqs.length})</span>
+          </button>
         </div>
       </div>
       )}
@@ -643,7 +642,7 @@ export default function ProcRequisitionsTab({
                   ) : (
                     <tr>
                       <td colSpan={6} className="empty-state">
-                        No Purchase Requisitions found. Click &ldquo;+ New Purchase Requisition&rdquo; above to create one.
+                        No Purchase Requisitions found. Click &ldquo;+ New PR&rdquo; above to create one.
                       </td>
                     </tr>
                   )}

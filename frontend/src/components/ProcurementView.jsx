@@ -52,8 +52,8 @@ const LEGACY_TAB_MAP = {
 };
 
 const STEP1_SUBTABS = [
-  { id: "pr-list", label: "Purchase Requisitions", icon: "list", roles: ["ADMIN", "REQUESTER"] },
   { id: "po-form", label: "Purchase Request Form & Line Items", icon: "doc-plus", roles: ["ADMIN", "REQUESTER"] },
+  { id: "pr-list", label: "Purchase Requisitions", icon: "list", roles: ["ADMIN", "REQUESTER"] },
 ];
 
 const STEP2_SUBTABS = [
@@ -260,7 +260,7 @@ export default function ProcurementView({
   const visibleStep9 = useMemo(() => STEP9_SUBTABS.filter((s) => s.roles.includes(role)), [role]);
 
   const [selectedStep, setSelectedStep] = useState(() => parseProcurementHash(window.location.hash)?.stepId || null);
-  const [step1Sub, setStep1Sub] = useState("pr-list");
+  const [step1Sub, setStep1Sub] = useState("po-form");
   const [step2Sub, setStep2Sub] = useState("hod");
   const [step3Sub, setStep3Sub] = useState("rfq");
   const [step4Sub, setStep4Sub] = useState("ordered-products");
@@ -483,8 +483,8 @@ export default function ProcurementView({
             reloadNonce={reloadNonce}
             onReloadAll={reloadAll}
             onOpenNewPrModal={() => {
-              setEditingPr(null);
-              setPrFormModalOpen(true);
+              applySubSelection("step1", "po-form");
+              window.location.hash = "procurement/step1/po-form";
             }}
             onOpenEditPrModal={openEditPrModal}
             onOpenViewPrModal={openViewPrModal}

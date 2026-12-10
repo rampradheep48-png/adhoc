@@ -637,15 +637,15 @@ export default function PurchaseOrderTab({
           </datalist>
 
           <div className="table-responsive">
-            <table className="data-table" id="poItemsTable">
+            <table className="data-table line-items-compact-table" id="poItemsTable">
               <thead>
                 <tr>
                   <th style={{ width: 42 }}>#</th>
                   <th>Product / Item Name *</th>
                   <th>Category</th>
-                  <th style={{ width: 90 }}>Qty *</th>
-                  <th style={{ width: 135 }}>Unit Price (&#8377;) *</th>
-                  <th style={{ width: 90 }}>Disc %</th>
+                  <th style={{ width: 95 }}>Qty *</th>
+                  <th style={{ width: 140 }}>Unit Price (&#8377;) *</th>
+                  <th style={{ width: 95 }}>Disc %</th>
                   <th style={{ width: 135 }}>Line Total</th>
                   <th style={{ width: 52, textAlign: "center" }}></th>
                 </tr>

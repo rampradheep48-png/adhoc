@@ -622,6 +622,29 @@ body {
   background-color: var(--bg-main);
 }
 
+.line-items-compact-table th {
+  padding: 12px 8px;
+}
+
+.line-items-compact-table td {
+  padding: 10px 8px;
+}
+
+.line-items-compact-table .input-control {
+  padding: 9px 10px;
+}
+
+.line-items-compact-table input[type="number"]::-webkit-outer-spin-button,
+.line-items-compact-table input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.line-items-compact-table input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 .data-table td.actions-cell,
 .data-table td:last-child {
   white-space: nowrap;

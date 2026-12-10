@@ -574,16 +574,16 @@ export default function ProcPoTab({
             </div>
 
                 <div className="table-responsive">
-                  <table className="data-table">
+                  <table className="data-table line-items-compact-table">
                     <thead>
                       <tr>
                         <th>Product / Item Name *</th>
                         <th>Category</th>
-                        <th style={{ width: 90 }}>Qty *</th>
-                        <th style={{ width: 130 }}>Unit Price (&#8377;) *</th>
-                        <th style={{ width: 90 }}>Disc %</th>
+                        <th style={{ width: 95 }}>Qty *</th>
+                        <th style={{ width: 140 }}>Unit Price (&#8377;) *</th>
+                        <th style={{ width: 95 }}>Disc %</th>
                         <th style={{ width: 130 }}>Line Total</th>
-                        <th style={{ width: 60 }}></th>
+                        <th style={{ width: 52 }}></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -622,6 +622,7 @@ export default function ProcPoTab({
                                 type="number"
                                 min="1"
                                 className="input-control"
+                                style={{ textAlign: "center" }}
                                 value={it.quantity}
                                 onChange={(e) => updateItem(idx, "quantity", e.target.value)}
                                 required
@@ -633,6 +634,7 @@ export default function ProcPoTab({
                                 min="0"
                                 step="0.01"
                                 className="input-control"
+                                style={{ textAlign: "right" }}
                                 placeholder="0.00"
                                 value={it.unit_price}
                                 onChange={(e) => updateItem(idx, "unit_price", e.target.value)}
@@ -646,6 +648,7 @@ export default function ProcPoTab({
                                 max="100"
                                 step="0.5"
                                 className="input-control"
+                                style={{ textAlign: "center" }}
                                 value={it.discount_percent}
                                 onChange={(e) => updateItem(idx, "discount_percent", e.target.value)}
                               />
