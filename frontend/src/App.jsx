@@ -98,7 +98,7 @@ export default function App() {
         return;
       }
       setCurrentView(target);
-      if (HASH_MAP[target]) {
+      if (HASH_MAP[target] && !(target === "procurement" && window.location.hash.startsWith("#procurement/"))) {
         window.location.hash = HASH_MAP[target];
       }
     },
@@ -111,7 +111,7 @@ export default function App() {
       setShowLogin(false);
       const rCode = getRoleCode(user);
       const hash = window.location.hash;
-      if ((hash === "#procurement" || hash === "#purchase-order") && rCode !== "ADMIN_LITE") {
+      if ((hash === "#procurement" || hash.startsWith("#procurement/") || hash === "#purchase-order") && rCode !== "ADMIN_LITE") {
         switchView("procurement", user);
       } else if (hash === "#accounting" && ["ADMIN", "ADMIN_LITE", "ACCOUNTANT", "FINANCE"].includes(rCode)) {
         switchView("accounting", user);
@@ -241,7 +241,12 @@ export default function App() {
       <div className="app-layout" id="appShell">
         <Sidebar
           currentView={currentView}
-          onSwitchView={(target) => switchView(target)}
+          onSwitchView={(target) => {
+            if (target === "procurement" && window.location.hash.startsWith("#procurement/")) {
+              window.location.hash = "procurement";
+            }
+            switchView(target);
+          }}
           currentUser={currentUser}
           onLogout={handleLogout}
           showToast={showToast}

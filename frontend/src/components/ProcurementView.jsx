@@ -82,6 +82,12 @@ const STEP9_SUBTABS = [
   { id: "users", label: "Users & Roles", icon: "queue", roles: ["ADMIN"] },
 ];
 
+function parseProcurementHash(hashStr) {
+  const m = (hashStr || "").match(/^#procurement\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/i);
+  if (!m) return null;
+  return { stepId: m[1].toLowerCase(), subId: m[2] ? m[2].toLowerCase() : null };
+}
+
 export default function ProcurementView({
   active,
   currentUser,
@@ -102,13 +108,12 @@ export default function ProcurementView({
   const visibleStep4 = useMemo(() => STEP4_SUBTABS.filter((s) => s.roles.includes(role)), [role]);
   const visibleStep9 = useMemo(() => STEP9_SUBTABS.filter((s) => s.roles.includes(role)), [role]);
 
-  const [activeTab, setActiveTab] = useState("step1");
+  const [selectedStep, setSelectedStep] = useState(() => parseProcurementHash(window.location.hash)?.stepId || null);
   const [step1Sub, setStep1Sub] = useState("pr-list");
   const [step2Sub, setStep2Sub] = useState("hod");
   const [step3Sub, setStep3Sub] = useState("rfq");
   const [step4Sub, setStep4Sub] = useState("ordered-products");
   const [step9Sub, setStep9Sub] = useState("report");
-  const [menuLevel, setMenuLevel] = useState("root");
   const [dashboard, setDashboard] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -117,32 +122,59 @@ export default function ProcurementView({
   const [editingPr, setEditingPr] = useState(null);
   const [viewingPr, setViewingPr] = useState(null);
 
+  const applySubSelection = useCallback((stepId, subId) => {
+    if (!subId) return;
+    if (stepId === "step1" && visibleStep1.some((s) => s.id === subId)) setStep1Sub(subId);
+    if (stepId === "step2" && visibleStep2.some((s) => s.id === subId)) setStep2Sub(subId);
+    if (stepId === "step3" && visibleStep3.some((s) => s.id === subId)) setStep3Sub(subId);
+    if (stepId === "step4" && visibleStep4.some((s) => s.id === subId)) setStep4Sub(subId);
+    if (stepId === "step9" && visibleStep9.some((s) => s.id === subId)) setStep9Sub(subId);
+  }, [visibleStep1, visibleStep2, visibleStep3, visibleStep4, visibleStep9]);
+
+  useEffect(() => {
+    function handleHashChange() {
+      const parsed = parseProcurementHash(window.location.hash);
+      if (!parsed) {
+        if (window.location.hash === "#procurement" || window.location.hash === "") {
+          setSelectedStep(null);
+        }
+        return;
+      }
+      if (visibleTabs.some((t) => t.id === parsed.stepId)) {
+        setSelectedStep(parsed.stepId);
+        applySubSelection(parsed.stepId, parsed.subId);
+      }
+    }
+    window.addEventListener("hashchange", handleHashChange);
+    handleHashChange();
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, [visibleTabs, applySubSelection]);
+
   useEffect(() => {
     if (!requestedTab) return;
     const mapped = LEGACY_TAB_MAP[requestedTab];
     const targetTab = mapped ? mapped.tab : requestedTab;
     if (visibleTabs.some((t) => t.id === targetTab)) {
-      setActiveTab(targetTab);
+      setSelectedStep(targetTab);
+      const subTarget = mapped?.sub1 || mapped?.sub2 || mapped?.sub3 || mapped?.sub4 || mapped?.sub9 || null;
       if (mapped?.sub1) setStep1Sub(mapped.sub1);
       if (mapped?.sub2) setStep2Sub(mapped.sub2);
       if (mapped?.sub3) setStep3Sub(mapped.sub3);
       if (mapped?.sub4) setStep4Sub(mapped.sub4);
       if (mapped?.sub9) setStep9Sub(mapped.sub9);
-      if (["step1", "step2", "step3", "step4", "step9"].includes(targetTab)) {
-        setMenuLevel("step");
-      } else {
-        setMenuLevel("root");
-      }
+      window.location.hash = subTarget ? `procurement/${targetTab}/${subTarget}` : `procurement/${targetTab}`;
       onClearRequestedTab();
     }
   }, [requestedTab, visibleTabs, onClearRequestedTab]);
 
   useEffect(() => {
-    if (!visibleTabs.some((t) => t.id === activeTab)) {
-      setActiveTab(visibleTabs[0] ? visibleTabs[0].id : "step1");
-      setMenuLevel("root");
+    if (selectedStep && !visibleTabs.some((t) => t.id === selectedStep)) {
+      setSelectedStep(null);
+      if (window.location.hash.startsWith("#procurement/")) {
+        window.location.hash = "procurement";
+      }
     }
-  }, [visibleTabs, activeTab]);
+  }, [visibleTabs, selectedStep]);
 
   useEffect(() => {
     if (visibleStep1.length && !visibleStep1.some((s) => s.id === step1Sub)) {
@@ -220,26 +252,31 @@ export default function ProcurementView({
     step4: { items: visibleStep4, activeId: step4Sub, onSelect: setStep4Sub },
     step9: { items: visibleStep9, activeId: step9Sub, onSelect: setStep9Sub },
   };
-  const activeStepObj = visibleTabs.find((t) => t.id === activeTab) || visibleTabs[0];
-  const currentSubMenu = subMenuConfig[activeTab] || null;
-  const showingStepLevel = menuLevel === "step" && currentSubMenu && currentSubMenu.items.length > 0;
+  const activeStepObj = selectedStep ? visibleTabs.find((t) => t.id === selectedStep) || null : null;
+  const currentSubMenu = selectedStep ? subMenuConfig[selectedStep] || null : null;
+  const hasSubMenu = Boolean(currentSubMenu && currentSubMenu.items.length > 0);
 
-  function handleSelectRootStep(stepId) {
-    setActiveTab(stepId);
-    if (subMenuConfig[stepId] && subMenuConfig[stepId].items.length > 0) {
-      setMenuLevel("step");
+  function openStepPage(stepId) {
+    if (!visibleTabs.some((t) => t.id === stepId)) return;
+    setSelectedStep(stepId);
+    const subCfg = subMenuConfig[stepId];
+    if (subCfg && subCfg.items.length > 0) {
+      const subId = subCfg.activeId || subCfg.items[0].id;
+      window.location.hash = `procurement/${stepId}/${subId}`;
     } else {
-      setMenuLevel("root");
+      window.location.hash = `procurement/${stepId}`;
     }
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function handleNavigateStepFromChild(stepId) {
-    setActiveTab(stepId);
-    if (subMenuConfig[stepId] && subMenuConfig[stepId].items.length > 0) {
-      setMenuLevel("step");
-    } else {
-      setMenuLevel("root");
-    }
+  function selectSubPage(stepId, subId, setter) {
+    setter(subId);
+    window.location.hash = `procurement/${stepId}/${subId}`;
+  }
+
+  function goBackToLauncher() {
+    setSelectedStep(null);
+    window.location.hash = "procurement";
   }
 
   return (
@@ -293,7 +330,7 @@ export default function ProcurementView({
         </div>
       </div>
 
-        {showFinancialKpis && (
+        {!selectedStep && showFinancialKpis && (
         <div className="stats-grid" style={{ marginBottom: 16 }}>
           <div className="stat-card">
             <div className="stat-icon" style={{ background: "#eff6ff", color: "#2563eb", fontWeight: 800 }}>REQ</div>
@@ -338,9 +375,9 @@ export default function ProcurementView({
         <div className="proc-launcher-card" id="procNavTabsList">
           <div className="proc-launcher-header">
             <h3 className="proc-launcher-title">
-              {showingStepLevel ? (activeStepObj?.label || "Procurement") : "Procurement"}
+              {selectedStep ? (activeStepObj?.label || "Procurement") : "Procurement"}
             </h3>
-            {showingStepLevel && (
+            {selectedStep && (
               <div className="proc-launcher-actions">
                 <button
                   type="button"
@@ -348,7 +385,7 @@ export default function ProcurementView({
                   id="btnProcLauncherBack"
                   title="Go back"
                   aria-label="Go back"
-                  onClick={() => setMenuLevel("root")}
+                  onClick={goBackToLauncher}
                 >
                   <svg
                     viewBox="0 0 24 24"
@@ -367,18 +404,17 @@ export default function ProcurementView({
               </div>
             )}
           </div>
-          <div className="proc-launcher-divider" />
-          {!showingStepLevel ? (
+          {(!selectedStep || hasSubMenu) && <div className="proc-launcher-divider" />}
+          {!selectedStep ? (
             <div className="proc-tile-grid">
               {visibleTabs.map((t) => {
                 const cnt = badgeMap[t.id] || 0;
-                const isActive = activeTab === t.id;
                 return (
                   <button
                     key={t.id}
                     type="button"
-                    className={`proc-tile-btn ${isActive ? "active" : ""}`}
-                    onClick={() => handleSelectRootStep(t.id)}
+                    className="proc-tile-btn"
+                    onClick={() => openStepPage(t.id)}
                   >
                     <span className="proc-tile-label">{t.label}</span>
                     {cnt > 0 && <span className="proc-tile-badge">{cnt}</span>}
@@ -387,27 +423,30 @@ export default function ProcurementView({
               })}
             </div>
           ) : (
-            <div className="proc-tile-grid">
-              {currentSubMenu.items.map((s) => {
-                const isActive = currentSubMenu.activeId === s.id;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className={`proc-tile-btn ${isActive ? "active" : ""}`}
-                    onClick={() => currentSubMenu.onSelect(s.id)}
-                  >
-                    <span className="proc-tile-label">{s.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            hasSubMenu && (
+              <div className="proc-tile-grid">
+                {currentSubMenu.items.map((s) => {
+                  const isActive = currentSubMenu.activeId === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`proc-tile-btn ${isActive ? "active" : ""}`}
+                      onClick={() => selectSubPage(selectedStep, s.id, currentSubMenu.onSelect)}
+                    >
+                      <span className="proc-tile-label">{s.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )
           )}
         </div>
       </div>
 
+      {selectedStep && (
       <div id="procWorkspaceHost">
-        {activeTab === "step1" && (
+        {selectedStep === "step1" && (
           <ProcRequisitionsTab
             role={role}
             controlledSubView={step1Sub}
@@ -424,7 +463,7 @@ export default function ProcurementView({
           />
         )}
 
-        {activeTab === "step2" && (
+        {selectedStep === "step2" && (
           <>
             {step2Sub === "hod" && <ProcHodTab role={role} reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />}
             {step2Sub === "assign" && <ProcHeadAssignTab reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />}
@@ -433,7 +472,7 @@ export default function ProcurementView({
           </>
         )}
 
-        {activeTab === "step3" && (
+        {selectedStep === "step3" && (
           <>
             {step3Sub === "rfq" && (
               <ProcRfqTab
@@ -451,7 +490,7 @@ export default function ProcurementView({
           </>
         )}
 
-        {activeTab === "step4" && (
+        {selectedStep === "step4" && (
           <ProcPoTab
             key="step4"
             role={role}
@@ -464,44 +503,45 @@ export default function ProcurementView({
           />
         )}
 
-        {activeTab === "step5" && (
+        {selectedStep === "step5" && (
           <ProcFulfillmentTab
             role={role}
             reloadNonce={reloadNonce}
             onReloadAll={reloadAll}
-            onNavigateStep={handleNavigateStepFromChild}
+            onNavigateStep={openStepPage}
             showToast={showToast}
           />
         )}
 
-        {activeTab === "step6" && (
+        {selectedStep === "step6" && (
           <ProcGrnStockTab role={role} reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />
         )}
 
-        {activeTab === "step7" && (
+        {selectedStep === "step7" && (
           <ProcInvoicesTab role={role} reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />
         )}
 
-        {activeTab === "step8" && (
+        {selectedStep === "step8" && (
           <ProcPaymentsTab
             role={role}
             reloadNonce={reloadNonce}
             onReloadAll={reloadAll}
-            onNavigateStep={handleNavigateStepFromChild}
+            onNavigateStep={openStepPage}
             showToast={showToast}
           />
         )}
 
-        {activeTab === "step9" && (
+        {selectedStep === "step9" && (
           <>
             {step9Sub === "report" && (
-              <ProcWorkflowReportTab reloadNonce={reloadNonce} onNavigateStep={handleNavigateStepFromChild} showToast={showToast} />
+              <ProcWorkflowReportTab reloadNonce={reloadNonce} onNavigateStep={openStepPage} showToast={showToast} />
             )}
             {step9Sub === "audit" && <ProcAuditTab reloadNonce={reloadNonce} />}
             {step9Sub === "users" && <ProcUsersTab reloadNonce={reloadNonce} onReloadAll={reloadAll} showToast={showToast} />}
           </>
         )}
       </div>
+      )}
 
       <PrFormModal
         open={prFormModalOpen}
