@@ -526,13 +526,7 @@ export default function ProcRequisitionsTab({
 
       {activeSubView === "pr-list" ? (
         <div className="proc-section-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 16 }}>Step 1: Need Identification &amp; Purchase Requisitions</h3>
-              <p className="proc-card-desc" style={{ margin: "3px 0 0" }}>
-                Create, revise, and submit Purchase Requisitions with cost centre budget codes, required delivery dates, and estimated totals.
-              </p>
-            </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <input
                 type="text"

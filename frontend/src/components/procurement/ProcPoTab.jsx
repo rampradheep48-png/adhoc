@@ -52,7 +52,6 @@ export default function ProcPoTab({
   showToast,
 }) {
   const todayStr = new Date().toISOString().split("T")[0];
-  const defaultDueStr = new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0];
 
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -77,12 +76,9 @@ export default function ProcPoTab({
 
   // Purchase Order Form State
   const [showOrderForm, setShowOrderForm] = useState(true);
-  const [vendorSelect, setVendorSelect] = useState("");
-  const [customVendorName, setCustomVendorName] = useState("");
   const [orderDept, setOrderDept] = useState("Engineering");
   const [directPoNum, setDirectPoNum] = useState("");
   const [orderDate, setOrderDate] = useState(todayStr);
-  const [deliveryDueDate, setDeliveryDueDate] = useState(defaultDueStr);
   const [paymentTerms, setPaymentTerms] = useState("Net 30 Days");
   const [orderNotes, setOrderNotes] = useState("");
   const [taxRate, setTaxRate] = useState(18);
@@ -120,8 +116,6 @@ export default function ProcPoTab({
       .then((res) => {
         if (!cancelled) {
           setData(res);
-          const vList = res.vendors || [];
-          setVendorSelect((prev) => prev || (vList[0] ? String(vList[0].id) : "__custom__"));
           if (res.next_po_number) {
             setDirectPoNum(res.next_po_number);
           }
@@ -135,7 +129,6 @@ export default function ProcPoTab({
     };
   }, [reloadNonce]);
 
-  const vendors = (data && data.vendors) || [];
   const officers = (data && data.officers) || [];
   const ready = (data && data.ready_for_po) || [];
   const pos = (data && data.purchase_orders) || [];
@@ -191,10 +184,6 @@ export default function ProcPoTab({
 
   async function submitDirectOrder(e) {
     e.preventDefault();
-    const isCustom = vendorSelect === "__custom__" || !vendors.length;
-    if (isCustom && !customVendorName.trim()) {
-      return showToast("Please select a supplier or enter a supplier name.", "error");
-    }
     const validItems = lineItems
       .filter((it) => (it.item_name || "").trim())
       .map((it) => ({
@@ -206,7 +195,7 @@ export default function ProcPoTab({
         discount_percent: parseFloat(it.discount_percent) || 0,
       }));
     if (!validItems.length) {
-      return showToast("Add at least one product item to order.", "error");
+      return showToast("Add at least one product item to request.", "error");
     }
 
     setPlacingOrder(true);
@@ -215,7 +204,6 @@ export default function ProcPoTab({
         po_number: "",
         department: orderDept,
         order_date: orderDate,
-        delivery_due_date: deliveryDueDate,
         payment_terms: paymentTerms.trim() || "Net 30 Days",
         tax_rate: parseFloat(taxRate) || 0,
         discount_type: discountType,
@@ -226,19 +214,13 @@ export default function ProcPoTab({
         issue_immediately: false,
         items: validItems,
       };
-      if (isCustom) {
-        payload.vendor_name = customVendorName.trim();
-      } else {
-        payload.vendor_id = vendorSelect;
-      }
 
       const res = await apiFetch("/api/procurement/purchase-orders/", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      showToast(res.message || "Purchase Order created!", "success");
+      showToast(res.message || "Purchase Request submitted!", "success");
       setDirectPoNum(res.next_po_number || "");
-      setCustomVendorName("");
       setOrderNotes("");
       setDiscountValue(0);
       setAdditionalCharges(0);
@@ -514,36 +496,6 @@ export default function ProcPoTab({
             {showOrderForm && (
               <div className="form-grid-po">
                 <div className="form-group">
-                  <label className="form-label">Supplier *</label>
-                  <select
-                    className="input-control"
-                    value={vendorSelect}
-                    onChange={(e) => setVendorSelect(e.target.value)}
-                  >
-                    {vendors.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.vendor_code})
-                      </option>
-                    ))}
-                    <option value="__custom__">+ Enter Custom Supplier...</option>
-                  </select>
-                </div>
-
-                {(vendorSelect === "__custom__" || !vendors.length) && (
-                  <div className="form-group">
-                    <label className="form-label">Custom Supplier Name *</label>
-                    <input
-                      type="text"
-                      className="input-control"
-                      placeholder="e.g. Dell Technologies"
-                      value={customVendorName}
-                      onChange={(e) => setCustomVendorName(e.target.value)}
-                      required
-                    />
-                  </div>
-                )}
-
-                <div className="form-group">
                   <label className="form-label">Department</label>
                   <select
                     className="input-control"
@@ -580,16 +532,6 @@ export default function ProcPoTab({
                     className="input-control"
                     value={orderDate}
                     onChange={(e) => setOrderDate(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Delivery Due Date</label>
-                  <input
-                    type="date"
-                    className="input-control"
-                    value={deliveryDueDate}
-                    onChange={(e) => setDeliveryDueDate(e.target.value)}
                   />
                 </div>
 

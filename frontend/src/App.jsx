@@ -262,7 +262,7 @@ export default function App() {
     if (currentView === "employees") return "Employee Master Screen";
     if (currentView === "vendors") return "Vendor Master Screen";
     if (currentView === "accounting") return "Accounting — 3-Way Reconciliation & Company Payments";
-    if (currentView === "procurement") return "Enterprise Procurement Management";
+    if (currentView === "procurement") return "Procurement Management";
     if (currentView === "po") {
       if (purchaseSubtab === "goods-received") return "Purchase — Goods Received (GRN)";
       if (purchaseSubtab === "supplier-invoice") return "Purchase — Supplier Invoice Entry";

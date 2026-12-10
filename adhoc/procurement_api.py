@@ -2800,14 +2800,13 @@ def api_proc_pos_list(request):
         if not isinstance(raw_items, list) or not any((it.get("item_name") or "").strip() for it in raw_items):
             return JsonResponse({"success": False, "error": "At least one product line item with an item_name is required."}, status=400)
 
+        submit_for_hod_flag = bool(body.get("submit_for_hod", False)) or (role not in ("ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"))
         vendor = None
         if vendor_id:
             vendor = ProcurementVendor.objects.filter(pk=vendor_id).first()
         if not vendor and vendor_name:
             vendor = ProcurementVendor.objects.filter(name__iexact=vendor_name).first()
-        if not vendor:
-            if not vendor_name:
-                return JsonResponse({"success": False, "error": "Vendor selection or vendor name is required."}, status=400)
+        if not vendor and vendor_name:
             for _ in range(10):
                 v_code = next_sequential_code(ProcurementVendor, "vendor_code", "VEN-2026-", width=4)
                 try:
@@ -2825,8 +2824,8 @@ def api_proc_pos_list(request):
                     break
                 except IntegrityError:
                     continue
-        if not vendor:
-            return JsonResponse({"success": False, "error": "Could not resolve or create vendor."}, status=500)
+        if not vendor and not submit_for_hod_flag:
+            return JsonResponse({"success": False, "error": "Vendor selection or vendor name is required."}, status=400)
 
         try:
             tax_rate = max(Decimal("0.00"), Decimal(str(body.get("tax_rate", 18) or 0)))
@@ -2881,7 +2880,7 @@ def api_proc_pos_list(request):
         disc_amt = min(disc_amt, after_tax)
         total_amt = max(Decimal("0.00"), after_tax - disc_amt + addl)
 
-        submit_for_hod = bool(body.get("submit_for_hod", False)) or (role not in ("ADMIN", "PROCUREMENT_OFFICER", "PROCUREMENT_HEAD"))
+        submit_for_hod = submit_for_hod_flag
         issue_now = False if submit_for_hod else bool(body.get("issue_immediately", True))
         explicit_po_num = (body.get("po_number") or "").strip()
         actor_name = request.user.get_full_name() or request.user.username
@@ -2889,6 +2888,7 @@ def api_proc_pos_list(request):
         dept_name = (body.get("department") or profile_dept or "Engineering").strip()
 
         po = None
+        created_req = None
         for _ in range(12):
             pr_num = next_sequential_code(PurchaseRequisition, "requisition_id", "PR-2026-", width=4)
             po_num = explicit_po_num or next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4)
@@ -2921,9 +2921,10 @@ def api_proc_pos_list(request):
                         fin_hod_usr = request.user
                         po_status = "Issued" if issue_now else "Draft"
 
+                    vendor_label = vendor.name if vendor else "Sourcing Pending"
                     req = PurchaseRequisition.objects.create(
                         requisition_id=pr_num,
-                        title=(body.get("title") or f"Order: {parsed_items[0]['item_name']}").strip()[:200],
+                        title=(body.get("title") or f"Request: {parsed_items[0]['item_name']}").strip()[:200],
                         requester_user=request.user,
                         requester_name=actor_name,
                         department=dept_name,
@@ -2931,7 +2932,7 @@ def api_proc_pos_list(request):
                         required_delivery_date=due_date,
                         urgency=(body.get("priority") or "Standard").strip(),
                         reason_for_purchase=parsed_items[0]["category"],
-                        business_justification=(body.get("notes") or f"Purchase Order {po_num} placed with {vendor.name}.").strip(),
+                        business_justification=(body.get("notes") or f"Purchase Request {pr_num} ({vendor_label}).").strip(),
                         status=req_status,
                         current_step=req_step,
                         hod_approval_status=hod_status,
@@ -2958,59 +2959,82 @@ def api_proc_pos_list(request):
                             estimated_total=it["net_line"],
                         )
 
-                    po = ProcurementPO.objects.create(
-                        requisition=req,
-                        po_number=po_num,
-                        vendor=vendor,
-                        issue_date=issue_date,
-                        delivery_due_date=due_date,
-                        delivery_schedule=(body.get("delivery_schedule") or "Within agreed lead time").strip(),
-                        payment_terms=(body.get("payment_terms") or "Net 30 Days").strip(),
-                        warranty_terms=(body.get("warranty_terms") or "24 Months OEM Warranty").strip(),
-                        subtotal_amount=subtotal,
-                        discount_amount=disc_amt,
-                        tax_rate=tax_rate,
-                        tax_amount=tax_amt,
-                        additional_charges=addl,
-                        total_amount=total_amt,
-                        authorized_by=actor_name,
-                        created_by=request.user,
-                        approved_by=None if submit_for_hod else request.user,
-                        status=po_status,
-                        issued_at=timezone.now() if issue_now else None,
-                        shipping_address=(body.get("shipping_address") or "Adhoc Enterprise Corp, Receiving Dock A, Tech Park, Bengaluru 560066").strip(),
-                        billing_address=(body.get("billing_address") or "Adhoc Enterprise Corp Accounts Payable, Tech Park, Bengaluru 560066").strip(),
-                        terms_and_conditions=(body.get("terms_and_conditions") or "1. Quote PO number on all delivery notes and invoices.\n2. Goods subject to quality inspection on receipt.\n3. Payment released after 3-way match verification.").strip(),
-                        notes=(body.get("notes") or f"Purchase Order created for {vendor.name}").strip(),
-                    )
-                    for it in parsed_items:
-                        it_gst = (it["net_line"] * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
-                        ProcurementPOItem.objects.create(
-                            procurement_po=po,
-                            item_name=it["item_name"],
-                            category=it["category"],
-                            specifications=it["specifications"],
-                            quantity=it["quantity"],
-                            unit_measure=it["unit_measure"],
-                            unit_price=it["unit_price"],
-                            discount_amount=it["item_disc"],
-                            gst_rate=tax_rate,
-                            gst_amount=it_gst,
-                            line_total=it["net_line"] + it_gst,
+                    if vendor:
+                        po = ProcurementPO.objects.create(
+                            requisition=req,
+                            po_number=po_num,
+                            vendor=vendor,
+                            issue_date=issue_date,
+                            delivery_due_date=due_date,
+                            delivery_schedule=(body.get("delivery_schedule") or "Within agreed lead time").strip(),
+                            payment_terms=(body.get("payment_terms") or "Net 30 Days").strip(),
+                            warranty_terms=(body.get("warranty_terms") or "24 Months OEM Warranty").strip(),
+                            subtotal_amount=subtotal,
+                            discount_amount=disc_amt,
+                            tax_rate=tax_rate,
+                            tax_amount=tax_amt,
+                            additional_charges=addl,
+                            total_amount=total_amt,
+                            authorized_by=actor_name,
+                            created_by=request.user,
+                            approved_by=None if submit_for_hod else request.user,
+                            status=po_status,
+                            issued_at=timezone.now() if issue_now else None,
+                            shipping_address=(body.get("shipping_address") or "Adhoc Enterprise Corp, Receiving Dock A, Tech Park, Bengaluru 560066").strip(),
+                            billing_address=(body.get("billing_address") or "Adhoc Enterprise Corp Accounts Payable, Tech Park, Bengaluru 560066").strip(),
+                            terms_and_conditions=(body.get("terms_and_conditions") or "1. Quote PO number on all delivery notes and invoices.\n2. Goods subject to quality inspection on receipt.\n3. Payment released after 3-way match verification.").strip(),
+                            notes=(body.get("notes") or f"Purchase Order created for {vendor.name}").strip(),
                         )
+                        for it in parsed_items:
+                            it_gst = (it["net_line"] * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
+                            ProcurementPOItem.objects.create(
+                                procurement_po=po,
+                                item_name=it["item_name"],
+                                category=it["category"],
+                                specifications=it["specifications"],
+                                quantity=it["quantity"],
+                                unit_measure=it["unit_measure"],
+                                unit_price=it["unit_price"],
+                                discount_amount=it["item_disc"],
+                                gst_rate=tax_rate,
+                                gst_amount=it_gst,
+                                line_total=it["net_line"] + it_gst,
+                            )
 
-                    action_label = (
-                        "Purchase Order Submitted for HOD Review"
-                        if submit_for_hod
-                        else ("Direct Purchase Order Issued" if issue_now else "Direct Purchase Order Saved as Draft")
-                    )
-                    log_audit(req, 2 if submit_for_hod else (11 if issue_now else 10), action_label, actor_name, role, f"{po.po_number} ordered from {vendor.name} for {format_inr(total_amt)}.")
+                        action_label = (
+                            "Purchase Order Submitted for HOD Review"
+                            if submit_for_hod
+                            else ("Direct Purchase Order Issued" if issue_now else "Direct Purchase Order Saved as Draft")
+                        )
+                        log_audit(req, 2 if submit_for_hod else (11 if issue_now else 10), action_label, actor_name, role, f"{po.po_number} ordered from {vendor.name} for {format_inr(total_amt)}.")
+                    else:
+                        log_audit(req, 2, "Purchase Request Submitted for HOD Review", actor_name, role, f"{req.requisition_id} submitted for {format_inr(total_amt)}.")
+                    created_req = req
                 break
             except IntegrityError:
                 if explicit_po_num and ProcurementPO.objects.filter(po_number__iexact=explicit_po_num).exists():
                     return JsonResponse({"success": False, "error": f"PO Number '{explicit_po_num}' already exists."}, status=400)
+        if not created_req:
+            return JsonResponse({"success": False, "error": "Could not allocate unique request/PO number."}, status=500)
+
         if not po:
-            return JsonResponse({"success": False, "error": "Could not allocate unique PO number."}, status=500)
+            notify_roles(
+                ["HOD"],
+                created_req,
+                f"Purchase Request Awaiting HOD Approval: {created_req.requisition_id}",
+                f"{actor_name} submitted Purchase Request {created_req.requisition_id} ({format_inr(total_amt)}). Review and assign Procurement Team.",
+                "PR_PENDING_HOD",
+                "hod",
+            )
+            return JsonResponse(
+                {
+                    "success": True,
+                    "message": f"Purchase Request {created_req.requisition_id} submitted for HOD review.",
+                    "requisition": serialize_requisition_summary(created_req),
+                    "next_po_number": next_sequential_code(ProcurementPO, "po_number", "PO-PROC-2026-", width=4),
+                },
+                status=201,
+            )
 
         if submit_for_hod:
             notify_roles(
