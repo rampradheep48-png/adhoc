@@ -47,6 +47,7 @@ const VENDOR_OPTIONS = [
 
 export default function PurchaseOrderTab({
   purchaseOrders,
+  nextPoNumber = "",
   totalAll,
   totalSpend,
   loading,
@@ -75,22 +76,34 @@ export default function PurchaseOrderTab({
   const [discountValue, setDiscountValue] = useState(0);
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [showOrderDetails, setShowOrderDetails] = useState(true);
   const [modalPo, setModalPo] = useState(null);
 
   const formCardRef = useRef(null);
   const customVendorRef = useRef(null);
 
   const suggestedPoNum = useMemo(() => {
-    if (!purchaseOrders.length) return "PO-2026-001";
+    if (nextPoNumber) return nextPoNumber;
+    const yr = new Date().getFullYear();
+    const prefix = `PO-${yr}-`;
+    if (!purchaseOrders.length) {
+      return `${prefix}${String((totalAll || 0) + 1).padStart(3, "0")}`;
+    }
     const nums = purchaseOrders
-      .map((p) => parseInt((p.po_number || "").replace(/\D/g, ""), 10))
-      .filter((n) => !Number.isNaN(n));
-    const max = nums.length ? Math.max(...nums) : 2026000;
-    const nextSeq = (max % 1000) + 1;
-    return `PO-2026-${String(nextSeq).padStart(3, "0")}`;
-  }, [purchaseOrders]);
+      .map((p) => {
+        const s = String(p.po_number || "");
+        if (s.startsWith(prefix)) {
+          const n = parseInt(s.slice(prefix.length), 10);
+          return Number.isNaN(n) ? 0 : n;
+        }
+        return 0;
+      })
+      .filter((n) => n > 0);
+    const max = nums.length ? Math.max(...nums) : totalAll || 0;
+    return `${prefix}${String(max + 1).padStart(3, "0")}`;
+  }, [nextPoNumber, purchaseOrders, totalAll]);
 
-  const effectivePoNumber = editingId ? poNumber : poNumber || suggestedPoNum;
+  const effectivePoNumber = editingId ? poNumber : suggestedPoNum;
 
   const selectedVendorObj = useMemo(() => {
     if (!vendorSelect || vendorSelect === "__custom__") return null;
@@ -207,10 +220,7 @@ export default function PurchaseOrderTab({
   }
 
   function addLineItem() {
-    setLineItems((prev) => [
-      ...prev,
-      { product_name: "", product_type: "Hardware", quantity: 1, unit_price: 0, discount_percent: 0 },
-    ]);
+    setLineItems((prev) => [...prev, { ...DEFAULT_LINE_ITEM }]);
   }
 
   function removeLineItem(idx) {
@@ -310,8 +320,9 @@ export default function PurchaseOrderTab({
       return;
     }
 
+    const isEdit = Boolean(editingId);
     const payload = {
-      po_number: effectivePoNumber.trim(),
+      po_number: isEdit ? effectivePoNumber.trim() : "",
       vendor_name: vendorName,
       company_details: companyDetails.trim(),
       company_queries: companyQueries.trim(),
@@ -324,7 +335,6 @@ export default function PurchaseOrderTab({
       items: validItems,
     };
 
-    const isEdit = Boolean(editingId);
     const url = isEdit
       ? `${API_BASE}/api/purchase-orders/${editingId}/`
       : `${API_BASE}/api/purchase-orders/`;
@@ -436,214 +446,187 @@ export default function PurchaseOrderTab({
         </div>
       </div>
 
-      <section className="form-card" id="poFormCard" ref={formCardRef}>
-        <div className="form-card-header">
-          <div className="form-card-title">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 2 14 8 20 8" />
-              <line x1="16" y1="13" x2="8" y2="13" />
-              <line x1="16" y1="17" x2="8" y2="17" />
-              <polyline points="10 9 9 9 8 9" />
-            </svg>
-            <span id="poFormTitle">
-              {editingId ? `Edit Purchase Order #${poNumber}` : "Create New Purchase Order"}
-            </span>
-          </div>
-          {editingId && (
-            <div id="poEditingBadge">
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  background: "#fef3c7",
-                  color: "#b45309",
-                  padding: "4px 10px",
-                  borderRadius: 20,
-                }}
-                id="poEditingText"
-              >
-                Editing #{poNumber}
+      <form id="purchaseOrderForm" onSubmit={handleSubmit}>
+        <section className="form-card" id="poFormCard" ref={formCardRef} style={{ marginBottom: 18 }}>
+          <div className="form-card-header">
+            <div className="form-card-title">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <line x1="9" y1="15" x2="15" y2="15" />
+              </svg>
+              <span id="poFormTitle">
+                {editingId ? `Edit Purchase Order #${poNumber}` : "Purchase Order Form"}
               </span>
-            </div>
-          )}
-        </div>
-
-        <form id="purchaseOrderForm" onSubmit={handleSubmit}>
-          <div className="po-section-header">
-            <div className="po-section-badge">1</div>
-            <div>
-              <h4 className="po-section-title">Supplier &amp; Company Details</h4>
-              <p className="po-section-subtitle">
-                Supplier information, registered company details, date of purchase, and inquiries
-              </p>
-            </div>
-          </div>
-
-          <div className="form-grid-po">
-            <div className="form-group">
-              <label className="form-label" htmlFor="fPoNum">
-                <span className="field-badge">PO</span>
-                <span>PO Number</span>
-              </label>
-              <input
-                type="text"
-                id="fPoNum"
-                className="input-control"
-                placeholder="e.g. PO-2026-006"
-                value={effectivePoNumber}
-                onChange={(e) => setPoNumber(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="fPoVendorSelect">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                  <circle cx="12" cy="7" r="4" />
-                </svg>
-                <span>Supplier</span>
-              </label>
-              <select
-                id="fPoVendorSelect"
-                className="input-control select-control"
-                value={vendorSelect}
-                onChange={(e) => handleVendorSelectChange(e.target.value)}
-                required
-              >
-                <option value="">-- Choose Company (Auto-fills Products &amp; Details) --</option>
-                {VENDOR_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              {vendorSelect === "__custom__" && (
-                <input
-                  ref={customVendorRef}
-                  type="text"
-                  id="fPoVendor"
-                  className="input-control"
-                  placeholder="Enter custom company name"
-                  style={{ marginTop: 8 }}
-                  value={customVendor}
-                  onChange={(e) => setCustomVendor(e.target.value)}
-                />
-              )}
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="fPoDate">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                  <line x1="16" y1="2" x2="16" y2="6" />
-                  <line x1="8" y1="2" x2="8" y2="6" />
-                  <line x1="3" y1="10" x2="21" y2="10" />
-                </svg>
-                <span>Date of Purchase</span>
-              </label>
-              <input
-                type="date"
-                id="fPoDate"
-                className="input-control"
-                value={orderDate}
-                onChange={(e) => setOrderDate(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="fPoStatus">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" />
-                  <polyline points="12 6 12 12 14 14" />
-                </svg>
-                <span>PO Status (Auto)</span>
-              </label>
-              <div
-                id="fPoStatus"
-                className="input-control"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  background: "#f8fafc",
-                  cursor: "default",
-                }}
-              >
-                <span className={`status-badge ${statusMeta.cls}`}>{statusMeta.label}</span>
-                <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {statusMeta.hint}
-                </span>
-              </div>
               {editingId && (
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12, color: "var(--text-sub)", cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={status === "Cancelled"}
-                    onChange={(e) => setStatus(e.target.checked ? "Cancelled" : "Pending")}
-                  />
-                  <span>Mark Order as Cancelled</span>
-                </label>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    background: "#fef3c7",
+                    color: "#b45309",
+                    padding: "3px 10px",
+                    borderRadius: 20,
+                    marginLeft: 8,
+                  }}
+                  id="poEditingText"
+                >
+                  Editing #{poNumber}
+                </span>
               )}
             </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowOrderDetails((v) => !v)}
+            >
+              {showOrderDetails ? "Collapse Details" : "+ Expand Details"}
+            </button>
           </div>
 
-          <div className="form-grid-2" style={{ marginTop: 14, marginBottom: 20 }}>
-            <div className="form-group">
-              <label className="form-label" htmlFor="fPoCompanyDetails">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                  <polyline points="9 22 9 12 15 12 15 22" />
-                </svg>
-                <span>Supplier Company Details</span>
-              </label>
-              <textarea
-                id="fPoCompanyDetails"
-                className="input-control textarea-control"
-                rows={2}
-                placeholder="e.g. Registered Address, Contact Person, Corporate Email, Phone, Tax/GST ID..."
-                value={companyDetails}
-                onChange={(e) => setCompanyDetails(e.target.value)}
-              />
-            </div>
+          {showOrderDetails && (
+            <>
+              <div className="form-grid-po">
+                <div className="form-group">
+                  <label className="form-label" htmlFor="fPoVendorSelect">
+                    Supplier *
+                  </label>
+                  <select
+                    id="fPoVendorSelect"
+                    className="input-control select-control"
+                    value={vendorSelect}
+                    onChange={(e) => handleVendorSelectChange(e.target.value)}
+                    required
+                  >
+                    <option value="">-- Choose Company (Auto-fills Products &amp; Details) --</option>
+                    {VENDOR_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {vendorSelect === "__custom__" && (
+                    <input
+                      ref={customVendorRef}
+                      type="text"
+                      id="fPoVendor"
+                      className="input-control"
+                      placeholder="Enter custom company name"
+                      style={{ marginTop: 8 }}
+                      value={customVendor}
+                      onChange={(e) => setCustomVendor(e.target.value)}
+                    />
+                  )}
+                </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="fPoCompanyQueries">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" />
-                  <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-                  <line x1="12" y1="17" x2="12.01" y2="17" />
-                </svg>
-                <span>Queries about Company / Procurement Inquiries</span>
-              </label>
-              <textarea
-                id="fPoCompanyQueries"
-                className="input-control textarea-control"
-                rows={2}
-                placeholder="Enter any queries, notes, or procurement inquiries regarding the company (optional)..."
-                value={companyQueries}
-                onChange={(e) => setCompanyQueries(e.target.value)}
-              />
-            </div>
-          </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="fPoNum">
+                    PO Number
+                  </label>
+                  <input
+                    type="text"
+                    id="fPoNum"
+                    className="input-control"
+                    placeholder="Generated automatically"
+                    value={effectivePoNumber}
+                    readOnly
+                    style={{ background: "#f8fafc", fontWeight: 700, color: "var(--accent)", cursor: "default" }}
+                  />
+                </div>
 
-          <div className="po-section-header" style={{ marginTop: 24 }}>
-            <div className="po-section-badge">2</div>
-            <div style={{ flex: 1 }}>
-              <h4 className="po-section-title">Product Details &amp; Ordered Items</h4>
-              <p className="po-section-subtitle">
-                Products dynamically adapt based on selected company, or choose from expanded product categories
-              </p>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="fPoDate">
+                    Date of Purchase *
+                  </label>
+                  <input
+                    type="date"
+                    id="fPoDate"
+                    className="input-control"
+                    value={orderDate}
+                    onChange={(e) => setOrderDate(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="fPoStatus">
+                    PO Status (Auto)
+                  </label>
+                  <div
+                    id="fPoStatus"
+                    className="input-control"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      background: "#f8fafc",
+                      cursor: "default",
+                    }}
+                  >
+                    <span className={`status-badge ${statusMeta.cls}`}>{statusMeta.label}</span>
+                    <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {statusMeta.hint}
+                    </span>
+                  </div>
+                  {editingId && (
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12, color: "var(--text-sub)", cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={status === "Cancelled"}
+                        onChange={(e) => setStatus(e.target.checked ? "Cancelled" : "Pending")}
+                      />
+                      <span>Mark Order as Cancelled</span>
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              <div className="form-grid-2" style={{ marginTop: 14 }}>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="fPoCompanyDetails">
+                    Supplier Company Details
+                  </label>
+                  <textarea
+                    id="fPoCompanyDetails"
+                    className="input-control textarea-control"
+                    rows={2}
+                    placeholder="e.g. Registered Address, Contact Person, Corporate Email, Phone, Tax/GST ID..."
+                    value={companyDetails}
+                    onChange={(e) => setCompanyDetails(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="fPoCompanyQueries">
+                    Queries about Company / Procurement Inquiries
+                  </label>
+                  <textarea
+                    id="fPoCompanyQueries"
+                    className="input-control textarea-control"
+                    rows={2}
+                    placeholder="Enter any queries, notes, or procurement inquiries regarding the company..."
+                    value={companyQueries}
+                    onChange={(e) => setCompanyQueries(e.target.value)}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="form-card" style={{ marginBottom: 18 }}>
+          <div className="form-card-header">
+            <div className="form-card-title">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="21 8 21 21 3 21 3 8" />
+                <rect x="1" y="3" width="22" height="5" />
+              </svg>
+              <span>Product Line Items</span>
             </div>
             <button type="button" className="btn btn-secondary btn-sm" id="addPoItemBtn" onClick={addLineItem}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              <span>Add Product</span>
+              + Add Product Item
             </button>
           </div>
 
@@ -653,18 +636,18 @@ export default function PurchaseOrderTab({
             ))}
           </datalist>
 
-          <div className="po-items-table-wrap">
-            <table className="po-items-table" id="poItemsTable">
+          <div className="table-responsive">
+            <table className="data-table" id="poItemsTable">
               <thead>
                 <tr>
-                  <th style={{ width: 40 }}>#</th>
-                  <th style={{ width: "30%" }}>Product Name / Description</th>
-                  <th style={{ width: "24%" }}>Type of Product (Category)</th>
-                  <th style={{ width: "10%" }}>Quantity</th>
-                  <th style={{ width: "14%" }}>Price ($)</th>
-                  <th style={{ width: "10%" }}>Disc (%)</th>
-                  <th style={{ width: "12%" }}>Total ($)</th>
-                  <th style={{ width: 50, textAlign: "center" }}>Del</th>
+                  <th style={{ width: 42 }}>#</th>
+                  <th>Product / Item Name *</th>
+                  <th>Category</th>
+                  <th style={{ width: 90 }}>Qty *</th>
+                  <th style={{ width: 135 }}>Unit Price (&#8377;) *</th>
+                  <th style={{ width: 90 }}>Disc %</th>
+                  <th style={{ width: 135 }}>Line Total</th>
+                  <th style={{ width: 52, textAlign: "center" }}></th>
                 </tr>
               </thead>
               <tbody id="poItemsTableBody">
@@ -682,7 +665,7 @@ export default function PurchaseOrderTab({
                       <td>
                         <input
                           type="text"
-                          className="po-item-input item-name"
+                          className="input-control item-name"
                           placeholder="e.g. Dell Latitude 5540 Laptop"
                           value={item.product_name}
                           onChange={(e) => updateLineItem(idx, "product_name", e.target.value)}
@@ -707,7 +690,7 @@ export default function PurchaseOrderTab({
                         <input
                           type="text"
                           list="poProductCategoryGlobalSuggestions"
-                          className="po-item-input item-type"
+                          className="input-control item-type"
                           placeholder="e.g. Laptops & Mobile Workstations"
                           value={item.product_type || ""}
                           onChange={(e) => updateLineItem(idx, "product_type", e.target.value)}
@@ -718,7 +701,7 @@ export default function PurchaseOrderTab({
                           type="number"
                           min="1"
                           step="1"
-                          className="po-item-input item-qty"
+                          className="input-control item-qty"
                           value={item.quantity}
                           style={{ textAlign: "center" }}
                           onChange={(e) => updateLineItem(idx, "quantity", e.target.value)}
@@ -730,7 +713,7 @@ export default function PurchaseOrderTab({
                           type="number"
                           min="0"
                           step="0.01"
-                          className="po-item-input item-price"
+                          className="input-control item-price"
                           value={item.unit_price}
                           style={{ textAlign: "right" }}
                           onChange={(e) => updateLineItem(idx, "unit_price", e.target.value)}
@@ -743,30 +726,33 @@ export default function PurchaseOrderTab({
                           min="0"
                           max="100"
                           step="0.5"
-                          className="po-item-input item-disc"
+                          className="input-control item-disc"
                           value={item.discount_percent}
                           style={{ textAlign: "center" }}
-                          placeholder="0%"
+                          placeholder="0"
                           onChange={(e) => updateLineItem(idx, "discount_percent", e.target.value)}
                         />
                       </td>
-                      <td style={{ textAlign: "right" }}>
-                        <span className="po-item-line-total">{formatCurrency(lineTotal)}</span>
+                      <td className="amount-text">
+                        <strong className="po-item-line-total">{formatCurrency(lineTotal)}</strong>
                       </td>
                       <td style={{ textAlign: "center" }}>
-                        <button
-                          type="button"
-                          className="btn-del-item"
-                          title="Remove product"
-                          disabled={lineItems.length <= 1}
-                          style={lineItems.length <= 1 ? { opacity: 0.35, cursor: "not-allowed" } : undefined}
-                          onClick={() => removeLineItem(idx)}
-                        >
-                          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                            <polyline points="3 6 5 6 21 6" />
-                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                          </svg>
-                        </button>
+                        {lineItems.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn-icon btn-icon-delete"
+                            title="Remove product"
+                            aria-label="Remove product"
+                            onClick={() => removeLineItem(idx)}
+                          >
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="3 6 5 6 21 6" />
+                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                              <line x1="10" y1="11" x2="10" y2="17" />
+                              <line x1="14" y1="11" x2="14" y2="17" />
+                            </svg>
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -775,47 +761,26 @@ export default function PurchaseOrderTab({
             </table>
           </div>
 
-          <div className="po-summary-bar">
-            <div className="po-discount-container">
-              <div className="po-discount-header" style={{ marginBottom: 8 }}>
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-                </svg>
-                <label htmlFor="fPoTaxRate" style={{ fontWeight: 700, color: "var(--text)", fontSize: 13 }}>
-                  Applicable Tax / VAT Rate
-                </label>
-                <span
-                  className={`discount-badge ${totals.tRate > 0 ? "active" : ""}`}
-                  id="taxBadge"
-                  style={
-                    totals.tRate > 0
-                      ? { background: "rgba(37,99,235,0.12)", color: "var(--accent)" }
-                      : { background: "#f1f5f9", color: "#64748b" }
-                  }
-                >
-                  {totals.tRate > 0 ? `${totals.tRate}% Tax Applied` : "0% (Tax-Free)"}
-                </span>
-              </div>
-
-              <div className="po-discount-inputs" style={{ marginBottom: 14 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    max="100"
-                    id="fPoTaxRate"
-                    className="input-control"
-                    value={taxRate}
-                    onChange={(e) => setTaxRate(e.target.value)}
-                    style={{ width: 85, fontWeight: 700, textAlign: "center", padding: "6px 10px", fontSize: 13 }}
-                    placeholder="8.00"
-                  />
-                  <span style={{ fontWeight: 700, color: "var(--text-muted)", fontSize: 13 }}>%</span>
-                </div>
+          <div className="form-grid-po" style={{ marginTop: 14 }}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="fPoTaxRate">
+                GST / Tax Rate (%)
+              </label>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  id="fPoTaxRate"
+                  className="input-control"
+                  value={taxRate}
+                  onChange={(e) => setTaxRate(e.target.value)}
+                  style={{ width: 82 }}
+                />
                 <div className="preset-chips">
                   {[
-                    { val: 0, label: "0% (Tax-Free)" },
+                    { val: 0, label: "0%" },
                     { val: 5, label: "5%" },
                     { val: 8, label: "8%" },
                     { val: 10, label: "10%" },
@@ -831,26 +796,13 @@ export default function PurchaseOrderTab({
                   ))}
                 </div>
               </div>
+            </div>
 
-              <div className="po-discount-header">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                  <polyline points="20 12 20 22 4 22 4 12" />
-                  <rect x="2" y="7" width="20" height="5" />
-                  <line x1="12" y1="22" x2="12" y2="7" />
-                </svg>
-                <label htmlFor="fPoDiscountVal" style={{ fontWeight: 700, color: "var(--text)", fontSize: 13 }}>
-                  Purchase Order Discount Bar
-                </label>
-                <span className={`discount-badge ${totals.dVal > 0 ? "active" : ""}`} id="discountBadge">
-                  {totals.dVal > 0
-                    ? discountType === "percent"
-                      ? `${totals.dVal}% OFF APPLIED`
-                      : `-${formatCurrency(totals.dVal)} OFF`
-                    : "No Discount"}
-                </span>
-              </div>
-
-              <div className="po-discount-inputs">
+            <div className="form-group">
+              <label className="form-label" htmlFor="fPoDiscountVal">
+                Order Discount
+              </label>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <div className="discount-type-group">
                   <button
                     type="button"
@@ -858,7 +810,7 @@ export default function PurchaseOrderTab({
                     id="btnDiscFixed"
                     onClick={() => setDiscountType("fixed")}
                   >
-                    $ Off (Fixed)
+                    &#8377; Fixed
                   </button>
                   <button
                     type="button"
@@ -866,7 +818,7 @@ export default function PurchaseOrderTab({
                     id="btnDiscPercent"
                     onClick={() => setDiscountType("percent")}
                   >
-                    % Off (Percent)
+                    % Pct
                   </button>
                 </div>
                 <input
@@ -874,8 +826,9 @@ export default function PurchaseOrderTab({
                   step="0.01"
                   min="0"
                   id="fPoDiscountVal"
-                  className="input-control discount-input"
-                  placeholder={discountType === "percent" ? "0.00 %" : "0.00 $"}
+                  className="input-control"
+                  style={{ width: 95 }}
+                  placeholder={discountType === "percent" ? "0 %" : "0"}
                   value={discountValue}
                   onChange={(e) => setDiscountValue(e.target.value)}
                 />
@@ -883,7 +836,6 @@ export default function PurchaseOrderTab({
                   {[
                     { val: 5, type: "percent", label: "5%" },
                     { val: 10, type: "percent", label: "10%" },
-                    { val: 15, type: "percent", label: "15%" },
                     { val: 0, type: "fixed", label: "Clear" },
                   ].map((c) => (
                     <span
@@ -901,90 +853,79 @@ export default function PurchaseOrderTab({
               </div>
             </div>
 
-            <div className="po-calc-summary" style={{ minWidth: 320 }}>
-              <div className="calc-row">
-                <span className="calc-label">1. Amount Before Tax:</span>
-                <span className="calc-val" id="calcGrossSubtotal" style={{ fontWeight: 700 }}>
-                  {formatCurrency(totals.amountBeforeTax)}
-                </span>
-              </div>
-              <div className="calc-row calc-tax-row" style={{ marginTop: 2 }}>
-                <span className="calc-label">
-                  2. Tax / VAT (<span id="calcTaxRateDisplay">{totals.tRate}%</span>):
-                </span>
-                <span className="calc-val" id="calcTaxAmount" style={{ color: "var(--accent)", fontWeight: 700 }}>
-                  +{formatCurrency(totals.taxAmount)}
-                </span>
-              </div>
-              <div
-                className="calc-row"
-                style={{
-                  background: "rgba(37,99,235,0.05)",
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  margin: "6px 0",
-                  border: "1px dashed rgba(37,99,235,0.25)",
-                }}
-              >
-                <span className="calc-label" style={{ fontWeight: 700, color: "var(--text-main)" }}>
-                  3. Amount After Tax:
-                </span>
-                <span className="calc-val" id="calcAmountAfterTax" style={{ fontWeight: 800, color: "var(--text-main)" }}>
-                  {formatCurrency(totals.amountAfterTax)}
-                </span>
-              </div>
-              <div className="calc-row calc-discount-row">
-                <span className="calc-label">
-                  4. Discount Applied (
-                  <span id="calcDiscountLabelDisplay">
-                    {discountType === "percent" ? `${totals.dVal}%` : formatCurrency(totals.dVal)}
-                  </span>
-                  ):
-                </span>
-                <span className="calc-val text-success" id="calcDiscountAmount" style={{ fontWeight: 700 }}>
-                  -{formatCurrency(totals.discountAmount)}
-                </span>
-              </div>
-              <div className="calc-divider" />
-              <div className="calc-row calc-net-row">
-                <div>
-                  <span className="calc-net-label">5. Net Amount</span>
-                  <span className="calc-net-subtext">Whole Purchase Product Total</span>
-                </div>
-                <span className="calc-net-val" id="calcNetAmount">
-                  {formatCurrency(totals.netAmount)}
-                </span>
-              </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="fPoDesc">
+                Order Notes / Remarks
+              </label>
+              <input
+                type="text"
+                id="fPoDesc"
+                className="input-control"
+                placeholder="Delivery instructions or order notes"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
             </div>
           </div>
 
-          <div className="form-group" style={{ marginTop: 16, marginBottom: 20 }}>
-            <label className="form-label" htmlFor="fPoDesc">
-              General Remarks / Notes
-            </label>
-            <input
-              type="text"
-              id="fPoDesc"
-              className="input-control"
-              placeholder="e.g. Approved by procurement department for Q4 IT refresh"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
+          <div
+            style={{
+              marginTop: 14,
+              padding: "12px 16px",
+              background: "#f8fafc",
+              border: "1px solid var(--border)",
+              borderRadius: 10,
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 18, fontSize: 13 }}>
+              <span>
+                Subtotal: <strong id="calcGrossSubtotal">{formatCurrency(totals.amountBeforeTax)}</strong>
+              </span>
+              <span>
+                GST (<span id="calcTaxRateDisplay">{totals.tRate}%</span>):{" "}
+                <strong id="calcTaxAmount" style={{ color: "var(--accent)" }}>
+                  +{formatCurrency(totals.taxAmount)}
+                </strong>
+              </span>
+              <span>
+                After Tax: <strong id="calcAmountAfterTax">{formatCurrency(totals.amountAfterTax)}</strong>
+              </span>
+              {totals.discountAmount > 0 && (
+                <span style={{ color: "#15803d" }}>
+                  Discount (
+                  <span id="calcDiscountLabelDisplay">
+                    {discountType === "percent" ? `${totals.dVal}%` : formatCurrency(totals.dVal)}
+                  </span>
+                  ):{" "}
+                  <strong id="calcDiscountAmount">-{formatCurrency(totals.discountAmount)}</strong>
+                </span>
+              )}
+              <span style={{ fontSize: 15, color: "#1d4ed8" }}>
+                Total Net Amount: <strong id="calcNetAmount">{formatCurrency(totals.netAmount)}</strong>
+              </span>
+            </div>
 
-          <div className="form-actions">
-            <button type="button" className="btn btn-secondary" id="clearPoBtn" onClick={resetForm}>
-              Clear Form
-            </button>
-            <button type="submit" className="btn btn-primary" id="savePoBtn" disabled={saving}>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-              <span id="savePoBtnText">{editingId ? "Update Purchase Order" : "Save Purchase Order"}</span>
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <button type="button" className="btn btn-secondary" id="clearPoBtn" onClick={resetForm}>
+                Clear Form
+              </button>
+              <button type="submit" className="btn btn-primary" id="savePoBtn" disabled={saving}>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span id="savePoBtnText">
+                  {saving ? "Saving..." : editingId ? "Update Purchase Order" : "Save Purchase Order"}
+                </span>
+              </button>
+            </div>
           </div>
-        </form>
-      </section>
+        </section>
+      </form>
 
       <section className="form-card" style={{ marginBottom: 18 }}>
         <div

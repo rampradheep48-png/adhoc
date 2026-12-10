@@ -531,12 +531,16 @@ def api_po_list_create(request):
 
         total_spend = qs.aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         statuses = [s[0] for s in PO_STATUS_CHOICES]
+        next_po_num = next_sequential_code(
+            PurchaseOrder, "po_number", f"PO-{datetime.date.today().year}-", width=3
+        )
 
         return JsonResponse({
             "success": True,
             "count": qs.count(),
             "total_all": PurchaseOrder.objects.count(),
             "total_spend": float(total_spend),
+            "next_po_number": next_po_num,
             "statuses": statuses,
             "purchase_orders": [serialize_po(p) for p in qs],
         })
@@ -560,7 +564,9 @@ def api_po_list_create(request):
 
         errors = {}
         if not po_number:
-            errors["po_number"] = "PO Number is required."
+            po_number = next_sequential_code(
+                PurchaseOrder, "po_number", f"PO-{datetime.date.today().year}-", width=3
+            )
         elif PurchaseOrder.objects.filter(po_number__iexact=po_number).exists():
             errors["po_number"] = f"PO Number '{po_number}' already exists."
 

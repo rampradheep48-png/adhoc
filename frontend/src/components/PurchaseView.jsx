@@ -15,6 +15,7 @@ export default function PurchaseView({
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [totalAll, setTotalAll] = useState(0);
   const [totalSpend, setTotalSpend] = useState(0);
+  const [nextPoNumber, setNextPoNumber] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -37,6 +38,7 @@ export default function PurchaseView({
           setPurchaseOrders(data.purchase_orders || []);
           setTotalAll(data.total_all ?? (data.purchase_orders || []).length);
           setTotalSpend(data.total_spend || 0);
+          setNextPoNumber(data.next_po_number || "");
         } else {
           setLoadError(`Failed to load POs: ${data.error || "Error"}`);
         }
@@ -112,6 +114,7 @@ export default function PurchaseView({
       {subtab === "order" && (
         <PurchaseOrderTab
           purchaseOrders={purchaseOrders}
+          nextPoNumber={nextPoNumber}
           totalAll={totalAll}
           totalSpend={totalSpend}
           loading={loading}
