@@ -1202,13 +1202,13 @@ def api_hod_pending(request):
         hod_approval_status="Pending",
     ).select_related("selected_vendor", "requester_user", "assigned_officer", "procurement_po").prefetch_related("items").order_by("-id")
 
-    profile = getattr(request.user, "profile", None)
-    if role == "HOD" and profile and profile.department:
-        qs = qs.filter(Q(department__iexact=profile.department) | Q(department="") | Q(procurement_po__isnull=False))
+    dept_filter = (request.GET.get("dept") or "").strip()
+    if dept_filter:
+        qs = qs.filter(Q(department__iexact=dept_filter) | Q(department="") | Q(procurement_po__isnull=False))
 
     all_hod = PurchaseRequisition.objects.all()
-    if role == "HOD" and profile and profile.department:
-        all_hod = all_hod.filter(Q(department__iexact=profile.department) | Q(department="") | Q(procurement_po__isnull=False))
+    if dept_filter:
+        all_hod = all_hod.filter(Q(department__iexact=dept_filter) | Q(department="") | Q(procurement_po__isnull=False))
 
     total_val = qs.aggregate(total=Sum("estimated_total_cost"))["total"] or Decimal("0.00")
     approved_qs = all_hod.filter(hod_approval_status="Approved").select_related("selected_vendor", "requester_user", "assigned_officer", "procurement_po").prefetch_related("items").order_by("-hod_decision_date", "-id")
@@ -1246,11 +1246,10 @@ def api_hod_pending(request):
 @csrf_exempt
 @role_required("HOD", "ADMIN")
 def api_hod_approved(request):
-    role = get_user_role(request.user)
     qs = PurchaseRequisition.objects.filter(hod_approval_status="Approved").select_related("selected_vendor", "requester_user", "assigned_officer", "procurement_po").prefetch_related("items").order_by("-hod_decision_date", "-id")
-    profile = getattr(request.user, "profile", None)
-    if role == "HOD" and profile and profile.department:
-        qs = qs.filter(Q(department__iexact=profile.department) | Q(department="") | Q(procurement_po__isnull=False))
+    dept_filter = (request.GET.get("dept") or "").strip()
+    if dept_filter:
+        qs = qs.filter(Q(department__iexact=dept_filter) | Q(department="") | Q(procurement_po__isnull=False))
     items = [serialize_requisition_summary(r) for r in qs[:50]]
     return JsonResponse({"success": True, "count": len(items), "approved_requisitions": items})
 
@@ -2604,9 +2603,9 @@ def api_final_hod_approval_queue(request):
         final_hod_status="Pending"
     ).select_related("requisition", "rfq", "recommended_vendor").order_by("-final_hod_decided_at")
 
-    profile = getattr(request.user, "profile", None)
-    if role == "HOD" and profile and profile.department:
-        dept_q = Q(requisition__department__iexact=profile.department) | Q(requisition__department="") | Q(requisition__procurement_po__isnull=False)
+    dept_filter = (request.GET.get("dept") or "").strip()
+    if dept_filter:
+        dept_q = Q(requisition__department__iexact=dept_filter) | Q(requisition__department="") | Q(requisition__procurement_po__isnull=False)
         pending_cs = pending_cs.filter(dept_q)
         history_cs = history_cs.filter(dept_q)
 
