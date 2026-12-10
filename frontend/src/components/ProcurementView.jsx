@@ -236,14 +236,11 @@ export default function ProcurementView({
   if (!active) return null;
 
   const k = (dashboard && dashboard.kpis) || {};
-  const wk = (dashboard && dashboard.workflow_kpis) || {};
   const badgeMap = {
     step2: (k.pending_hod_pr || 0) + (k.unassigned_prs || 0) + (k.pending_procurement_approval || 0) + (k.pending_final_hod || 0),
     step3: (k.pending_tech_eval || 0) + (k.pending_comm_eval || 0) + (k.pending_cs || 0),
     step7: k.pending_invoices || 0,
   };
-
-  const showFinancialKpis = ["ADMIN", "PROCUREMENT_HEAD", "HOD", "ACCOUNTANT", "FINANCE"].includes(role);
 
   const subMenuConfig = {
     step1: { items: visibleStep1, activeId: step1Sub, onSelect: setStep1Sub },
@@ -281,96 +278,6 @@ export default function ProcurementView({
 
   return (
     <main className="main-content screen-view active" id="viewProcurement" style={{ display: "block" }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginBottom: 14,
-          flexWrap: "wrap",
-          gap: 12,
-        }}
-      >
-        <div>
-          <h2
-            style={{
-              fontSize: 21,
-              fontWeight: 800,
-              color: "var(--text-main)",
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              margin: 0,
-            }}
-          >
-            <span>Enterprise Procurement Management</span>
-          </h2>
-          <p style={{ fontSize: 13, color: "var(--text-sub)", marginTop: 4 }}>
-            Signed in as <strong>{currentUser?.name || currentUser?.username || "User"}</strong> ({role}) &middot; Showing {visibleTabs.length} authorized workflow step(s)
-          </p>
-        </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <button type="button" className="btn btn-secondary" id="btnProcRefreshAll" onClick={reloadAll}>
-            <span>Refresh Workspace</span>
-          </button>
-          {(role === "ADMIN" || role === "REQUESTER") && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              id="btnOpenNewReqModal"
-              style={{ padding: "9px 16px" }}
-              onClick={() => {
-                setEditingPr(null);
-                setPrFormModalOpen(true);
-              }}
-            >
-              <span>+ New Purchase Requisition</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-        {!selectedStep && showFinancialKpis && (
-        <div className="stats-grid" style={{ marginBottom: 16 }}>
-          <div className="stat-card">
-            <div className="stat-icon" style={{ background: "#eff6ff", color: "#2563eb", fontWeight: 800 }}>REQ</div>
-            <div>
-              <div className="stat-val">{dashboard ? (k.total_requisitions || 0) : "..."}</div>
-              <div className="stat-desc">
-                Requests &middot; Cycle {wk.pr_to_po_cycle_days ?? 0}d &middot; Compliance {wk.po_compliance_rate ?? 100}%
-              </div>
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon" style={{ background: "#fef3c7", color: "#b45309", fontWeight: 800 }}>RFQ</div>
-            <div>
-              <div className="stat-val">{dashboard ? (k.active_rfqs || 0) : "..."}</div>
-              <div className="stat-desc">
-                Active Solicitations &middot; {k.pending_evaluations || 0} Evals &middot; Lead {wk.avg_supplier_lead_time_days ?? 0}d
-              </div>
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon" style={{ background: "#dcfce7", color: "#15803d", fontWeight: 800 }}>PO</div>
-            <div>
-              <div className="stat-val">{dashboard ? (k.active_pos || 0) : "..."}</div>
-              <div className="stat-desc">
-                Orders &middot; {wk.on_time_delivery_rate ?? 100}% On-Time &middot; {k.goods_received || 0} GRNs
-              </div>
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon" style={{ background: "#f3e8ff", color: "#6b21a8", fontWeight: 800 }}>&#8377;</div>
-            <div>
-              <div className="stat-val">{k.total_procurement_spend_formatted || "₹0.00"}</div>
-              <div className="stat-desc">
-                Match Accuracy {wk.invoice_matching_accuracy ?? 100}% &middot; {k.invoice_exceptions || 0} Exceptions ({wk.exception_resolution_days ?? 0}d)
-              </div>
-            </div>
-          </div>
-        </div>
-        )}
-
       <div className="proc-tabs-header" style={{ marginBottom: 18 }}>
         <div className="proc-launcher-card" id="procNavTabsList">
           <div className="proc-launcher-header">
